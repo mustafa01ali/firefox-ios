@@ -64,7 +64,7 @@ final class HomeViewController: UIViewController {
         self.view.addSubview(tipView)
 
         NSLayoutConstraint.activate([
-            textLogo.centerXAnchor.constraint(equalTo: self.view.centerXAnchor),
+            textLogo.centerXAnchor.constraint(equalTo: self.view.safeAreaLayoutGuide.centerXAnchor),
             textLogo.topAnchor.constraint(equalTo: self.view.centerYAnchor, constant: UIConstants.layout.textLogoOffset),
             textLogo.leadingAnchor.constraint(equalTo: self.view.leadingAnchor, constant: UIConstants.layout.textLogoMargin),
             textLogo.trailingAnchor.constraint(equalTo: self.view.trailingAnchor, constant: -UIConstants.layout.textLogoMargin)
@@ -107,7 +107,7 @@ final class HomeViewController: UIViewController {
     @objc
     private func rotated() {
         if UIApplication.shared.orientation?.isLandscape == true {
-            if UIDevice.current.userInterfaceIdiom == .pad {
+            if traitCollection.horizontalSizeClass == .regular && traitCollection.verticalSizeClass == .regular {
                 // On iPad in landscape we only show the tips.
                 hideTextLogo()
                 showTips()
@@ -147,7 +147,7 @@ final class HomeViewController: UIViewController {
             tipView.leadingAnchor.constraint(equalTo: self.view.leadingAnchor),
             tipView.trailingAnchor.constraint(equalTo: self.view.trailingAnchor),
             tipView.heightAnchor.constraint(equalToConstant: UIConstants.layout.tipViewHeight),
-            tipView.centerXAnchor.constraint(equalTo: self.view.centerXAnchor)
+            tipView.centerXAnchor.constraint(equalTo: self.view.safeAreaLayoutGuide.centerXAnchor)
         ]
         if isBrowsing {
             tipViewConstraints.append(tipView.heightAnchor.constraint(equalToConstant: 0))
@@ -159,7 +159,7 @@ final class HomeViewController: UIViewController {
         }
         NSLayoutConstraint.activate(tipViewConstraints)
 
-        if UIScreen.main.bounds.height ==  UIConstants.layout.iPhoneSEHeight {
+        if (view.window?.bounds.height ?? view.bounds.height) == UIConstants.layout.iPhoneSEHeight {
             NSLayoutConstraint.deactivate(textLogoTopConstraints)
             textLogoTopConstraints = [self.textLogo.topAnchor.constraint(equalTo: self.view.centerYAnchor, constant: urlBarIsActive ? UIConstants.layout.textLogoOffsetSmallDevice : UIConstants.layout.textLogoOffset)]
             NSLayoutConstraint.activate(textLogoTopConstraints)

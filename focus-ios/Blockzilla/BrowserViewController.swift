@@ -12,6 +12,7 @@ import Combine
 import Onboarding
 import AppShortcuts
 import SwiftUI
+import UIHelpers
 
 final class BrowserViewController: UIViewController {
     private let mainContainerView = UIView(frame: .zero)
@@ -98,6 +99,7 @@ final class BrowserViewController: UIViewController {
     }
     private var initialUrl: URL?
     private var orientationWillChange = false
+    private var pendingTraitCollection: UITraitCollection?
     private let tipManager: TipManager
     internal let shortcutManager: ShortcutsManager
     private let authenticationManager: AuthenticationManager
@@ -165,9 +167,9 @@ final class BrowserViewController: UIViewController {
                                UIConstants.layout.shortcutsContainerWidthIPad :
                                 UIConstants.layout.shortcutsContainerWidth).priority(.medium)
             make.height.equalTo(config.height)
-            make.centerX.equalToSuperview()
-            make.leading.greaterThanOrEqualTo(mainContainerView).inset(8)
-            make.trailing.lessThanOrEqualTo(mainContainerView).inset(-8)
+            make.centerX.equalTo(mainContainerView.safeAreaLayoutGuide)
+            make.leading.greaterThanOrEqualTo(mainContainerView.safeAreaLayoutGuide).inset(8)
+            make.trailing.lessThanOrEqualTo(mainContainerView.safeAreaLayoutGuide).inset(-8)
         }
     }
 
@@ -177,7 +179,7 @@ final class BrowserViewController: UIViewController {
         NotificationCenter.default.addObserver(self, selector: #selector(orientationChanged), name: UIDevice.orientationDidChangeNotification, object: nil)
         view.addSubview(mainContainerView)
 
-        isIPadRegularDimensions = traitCollection.horizontalSizeClass == .regular && traitCollection.verticalSizeClass == .regular
+        isIPadRegularDimensions = BrowserLayout(traitCollection: traitCollection).isRegular
 
         darkView.isHidden = true
         darkView.backgroundColor = .ink90
@@ -262,8 +264,7 @@ final class BrowserViewController: UIViewController {
         alertStackView.axis = .vertical
         alertStackView.alignment = .center
 
-        // true if device is an iPad or is an iPhone in landscape mode
-        showsToolsetInURLBar = (UIDevice.current.userInterfaceIdiom == .pad && (UIScreen.main.bounds.width == view.frame.size.width || view.frame.size.width > view.frame.size.height)) || (UIDevice.current.userInterfaceIdiom == .phone && view.frame.size.width > view.frame.size.height)
+        showsToolsetInURLBar = BrowserLayout(traitCollection: traitCollection).showsToolsetInURLBar
 
         containWebView()
         createHomeView()
@@ -480,7 +481,7 @@ final class BrowserViewController: UIViewController {
                     buttonText: UIConstants.strings.buttonTextShowMeHowOnboardingV2,
                     widgetText: UIConstants.strings.searchInAppInstruction),
                 dismissAction: { [unowned self] in self.onboardingEventsHandler.route = nil }))
-        controller.modalPresentationStyle = UIDevice.current.userInterfaceIdiom == .phone ? .overFullScreen : .formSheet
+        controller.modalPresentationStyle = traitCollection.horizontalSizeClass == .compact ? .overFullScreen : .formSheet
         controller.isModalInPresentation = true
         return controller
     }
@@ -591,13 +592,11 @@ final class BrowserViewController: UIViewController {
     }
 
     func setupBackgroundImage() {
-        switch UIDevice.current.userInterfaceIdiom {
-        case .phone:
-            background.image = UIApplication.shared.orientation?.isLandscape == true ? #imageLiteral(resourceName: "background_iphone_landscape") : #imageLiteral(resourceName: "background_iphone_portrait")
-        case .pad:
-            background.image = UIApplication.shared.orientation?.isLandscape == true ? #imageLiteral(resourceName: "background_ipad_landscape") : #imageLiteral(resourceName: "background_ipad_portrait")
-        default:
-            background.image = #imageLiteral(resourceName: "background_iphone_portrait")
+        let isLandscape = UIApplication.shared.orientation?.isLandscape == true
+        if isIPadRegularDimensions {
+            background.image = isLandscape ? #imageLiteral(resourceName: "background_ipad_landscape") : #imageLiteral(resourceName: "background_ipad_portrait")
+        } else {
+            background.image = isLandscape ? #imageLiteral(resourceName: "background_iphone_landscape") : #imageLiteral(resourceName: "background_iphone_portrait")
         }
     }
 
@@ -1010,6 +1009,14 @@ final class BrowserViewController: UIViewController {
         }
     }
 
+    override func willTransition(to newCollection: UITraitCollection, with coordinator: UIViewControllerTransitionCoordinator) {
+        super.willTransition(to: newCollection, with: coordinator)
+        pendingTraitCollection = newCollection
+        coordinator.animate(alongsideTransition: nil) { [weak self] _ in
+            self?.pendingTraitCollection = nil
+        }
+    }
+
     override func viewWillTransition(to size: CGSize, with coordinator: UIViewControllerTransitionCoordinator) {
         super.viewWillTransition(to: size, with: coordinator)
 
@@ -1017,12 +1024,26 @@ final class BrowserViewController: UIViewController {
         guard isViewLoaded else { return }
 
         orientationWillChange = true
-        // UIDevice.current.orientation isn't reliable. See https://bugzilla.mozilla.org/show_bug.cgi?id=1315370#c5
-        // As a workaround, consider the phone to be in landscape if the new width is greater than the height.
-        showsToolsetInURLBar = (UIDevice.current.userInterfaceIdiom == .pad && (UIScreen.main.bounds.width == size.width || size.width > size.height)) || (UIDevice.current.userInterfaceIdiom == .phone && size.width > size.height)
+        // UIKit calls willTransition(to:with:) before this when the size classes change too,
+        // so the layout follows the size classes the view is about to have.
+        applyLayout(BrowserLayout(traitCollection: pendingTraitCollection ?? traitCollection), size: size, coordinator: coordinator)
+    }
 
-        // isIPadRegularDimensions check if the device is a Ipad and the app is not in split mode
-        isIPadRegularDimensions = ((UIDevice.current.userInterfaceIdiom == .pad && (UIScreen.main.bounds.width == size.width || size.width > size.height))) || (UIDevice.current.userInterfaceIdiom == .pad &&  UIApplication.shared.orientation?.isPortrait == true && UIScreen.main.bounds.width == size.width)
+    override func traitCollectionDidChange(_ previousTraitCollection: UITraitCollection?) {
+        super.traitCollectionDidChange(previousTraitCollection)
+        guard isViewLoaded else { return }
+
+        // The size classes can change without a size transition, for example when the scene
+        // moves to the other screen of an iPhone Duo.
+        let layout = BrowserLayout(traitCollection: traitCollection)
+        guard layout.isRegular != isIPadRegularDimensions || layout.showsToolsetInURLBar != showsToolsetInURLBar else { return }
+        applyLayout(layout, size: view.bounds.size, coordinator: nil)
+    }
+
+    private func applyLayout(_ layout: BrowserLayout, size: CGSize, coordinator: UIViewControllerTransitionCoordinator?) {
+        let layoutModeChanged = layout.isRegular != isIPadRegularDimensions
+        showsToolsetInURLBar = layout.showsToolsetInURLBar
+        isIPadRegularDimensions = layout.isRegular
         urlBar.isIPadRegularDimensions = isIPadRegularDimensions
 
         if urlBar.state == .default {
@@ -1038,11 +1059,12 @@ final class BrowserViewController: UIViewController {
         urlBar.updateConstraints()
         browserToolbar.updateConstraints()
 
-        shortcutsContainer.spacing = size.width < UIConstants.layout.smallestSplitViewMaxWidthLimit ?
+        let screenWidth = view.window?.windowScene?.screen.bounds.width ?? size.width
+        shortcutsContainer.spacing = BrowserLayout.isSmallestSplitView(width: size.width, screenWidth: screenWidth) ?
                                         UIConstants.layout.shortcutsContainerSpacingSmallestSplitView :
                                         (isIPadRegularDimensions ? UIConstants.layout.shortcutsContainerSpacingIPad : UIConstants.layout.shortcutsContainerSpacing)
 
-        coordinator.animate(alongsideTransition: { [weak self] _ in
+        let updateToolbars = { [weak self] (duration: TimeInterval) in
             guard let self = self else { return }
             self.urlBar.shouldShowToolset = self.showsToolsetInURLBar
 
@@ -1050,18 +1072,29 @@ final class BrowserViewController: UIViewController {
                 self.hideToolbars()
             }
 
-            self.browserToolbar.animateHidden(!self.urlBar.inBrowsingMode || self.showsToolsetInURLBar, duration: coordinator.transitionDuration, completion: {
+            self.browserToolbar.animateHidden(!self.urlBar.inBrowsingMode || self.showsToolsetInURLBar, duration: duration, completion: {
                 self.updateViewConstraints()
                 // FXIOS-8627 - #19151 - Integrate EngineSession zoom in Focus iOS
                 self.webViewController.resetZoom()
             })
-        })
+        }
+        if let coordinator = coordinator {
+            coordinator.animate(alongsideTransition: { _ in updateToolbars(coordinator.transitionDuration) })
+        } else {
+            updateToolbars(0)
+        }
+
+        if layoutModeChanged {
+            shortcutsDidUpdate()
+        }
 
         shortcutsContainer.snp.removeConstraints()
         addShortcutsContainerConstraints()
 
         shortcutsBackground.snp.removeConstraints()
         addShortcutsBackgroundConstraints()
+
+        setupBackgroundImage()
 
         DispatchQueue.main.async {
             self.urlBar.updateCollapsedState()
@@ -1478,7 +1511,7 @@ extension BrowserViewController: URLBarDelegate {
 
         let trackingProtectionViewController = TrackingProtectionViewController(state: state, onboardingEventsHandler: onboardingEventsHandler, favIconPublisher: favIconPublisher)
         trackingProtectionViewController.delegate = self
-        if UIDevice.current.userInterfaceIdiom == .pad {
+        if isIPadRegularDimensions {
             trackingProtectionViewController.modalPresentationStyle = .popover
             trackingProtectionViewController.popoverPresentationController?.sourceView = urlBar.shieldIconAnchor
             modalDelegate.presentModal(viewController: trackingProtectionViewController, animated: true)
@@ -1984,7 +2017,7 @@ extension BrowserViewController: KeyboardHelperDelegate {
         // Hardware keyboards can fire spurious keyboardDidHide while the text field still has focus.
         // A presented modal (e.g. Settings) hides the keyboard for real even if the field kept focus.
         let spuriousHide = urlBar.isUrlTextFieldFirstResponder && presentedViewController == nil
-        if UIDevice.current.userInterfaceIdiom == .pad && !orientationWillChange && !spuriousHide {
+        if isIPadRegularDimensions && !orientationWillChange && !spuriousHide {
             urlBar.dismiss()
         }
         orientationWillChange = false
