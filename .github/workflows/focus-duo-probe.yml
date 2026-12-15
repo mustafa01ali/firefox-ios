@@ -1,0 +1,121 @@
+name: "Focus Duo probe"
+
+# Manual and push only. No schedule.
+on:
+  workflow_dispatch: {}
+  push:
+    branches: [duo-probe]
+
+env:
+  artifacts: /Users/runner/duo-artifacts
+
+jobs:
+  probe:
+    runs-on: xcode-27
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@692973e3d937129bcbf40652eb9f2f61becf3332 # v4.1.7
+
+      - name: Toolchain
+        run: |
+          mkdir -p "$artifacts"
+          ls -d /Applications/Xcode*.app || true
+          xcodebuild -version | tee "$artifacts/xcode-version.txt"
+
+      - name: List simulator runtimes and device types
+        run: |
+          xcrun simctl list runtimes  | tee "$artifacts/runtimes.txt"
+          xcrun simctl list devicetypes | tee "$artifacts/devicetypes.txt"
+          xcrun simctl list devices   | tee "$artifacts/devices.txt"
+
+      - name: Bootstrap Focus
+        run: |
+          ./bootstrap.sh focus
+          ./bootstrap.sh firefox --force
+
+      - name: Build Focus for simulator
+        working-directory: focus-ios
+        run: |
+          set -o pipefail
+          xcodebuild build-for-testing \
+            -project Blockzilla.xcodeproj -scheme Focus \
+            -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' \
+            -derivedDataPath ~/DerivedData \
+            COMPILER_INDEX_STORE_ENABLE=NO CODE_SIGNING_ALLOWED=NO \
+            | tee "$artifacts/build.log" | tail -200
+
+      - name: Create and boot an iPhone Duo simulator
+        id: duo
+        run: |
+          set -x
+          LIST='import json,sys; print("\n".join(d["identifier"] for d in json.load(sys.stdin)["devicetypes"] if "duo" in d["name"].lower()))'
+          TYPE=$(xcrun simctl list devicetypes -j | python3 -c "$LIST" | head -1)
+          if [ -z "$TYPE" ]; then
+            echo "No Duo device type on this image." | tee "$artifacts/duo.txt"
+            echo "result=no-device-type" >> "$GITHUB_OUTPUT"; exit 0
+          fi
+          # Try each available iOS runtime, newest first, until one boots.
+          RUNTIMES=$(xcrun simctl list runtimes -j | python3 -c 'import json,sys; r=[x["identifier"] for x in json.load(sys.stdin)["runtimes"] if x["platform"]=="iOS" and x["isAvailable"]]; print("\n".join(reversed(r)))')
+          echo "result=boot-failed" >> "$GITHUB_OUTPUT"
+          for RT in $RUNTIMES; do
+            echo "== type=$TYPE runtime=$RT" | tee -a "$artifacts/duo.txt"
+            UDID=$(xcrun simctl create "Duo $RT" "$TYPE" "$RT" 2>>"$artifacts/duo.txt") || continue
+            if perl -e 'alarm shift; exec @ARGV' 600 xcrun simctl bootstatus "$UDID" -b >>"$artifacts/duo.txt" 2>&1; then
+              echo "booted on $RT" | tee -a "$artifacts/duo.txt"
+              echo "result=booted" >> "$GITHUB_OUTPUT"
+              echo "udid=$UDID" >> "$GITHUB_OUTPUT"
+              echo "runtime=$RT" >> "$GITHUB_OUTPUT"
+              break
+            fi
+            echo "boot failed on $RT" | tee -a "$artifacts/duo.txt"
+            xcrun simctl diagnose -b --no-archive --output="$artifacts/simdiag-${RT##*.}" --udid="$UDID" >/dev/null 2>&1 || true
+            xcrun simctl shutdown "$UDID" 2>/dev/null || true
+          done
+
+      - name: Launch Focus and take screenshots
+        if: steps.duo.outputs.result == 'booted'
+        run: |
+          UDID=${{ steps.duo.outputs.udid }}
+          APP=$(find ~/DerivedData/Build/Products -name 'Firefox Focus.app' -maxdepth 2 -path '*iphonesimulator*' | head -1)
+          [ -n "$APP" ] || APP=$(find ~/DerivedData/Build/Products -name '*.app' -maxdepth 2 -path '*iphonesimulator*' ! -name '*Tests*' | head -1)
+          xcrun simctl install "$UDID" "$APP"
+          BUNDLE=$(/usr/libexec/PlistBuddy -c 'Print CFBundleIdentifier' "$APP/Info.plist")
+          xcrun simctl launch "$UDID" "$BUNDLE"
+          sleep 15
+          xcrun simctl io "$UDID" enumerate | tee "$artifacts/displays.txt" || true
+          xcrun simctl io "$UDID" screenshot "$artifacts/default.png" || true
+          for d in internal external; do
+            xcrun simctl io "$UDID" screenshot --display=$d "$artifacts/display-$d.png" || true
+          done
+          xcrun simctl openurl "$UDID" "https://www.mozilla.org" || true
+          sleep 10
+          xcrun simctl io "$UDID" screenshot "$artifacts/browsing.png" || true
+
+      - name: Run Focus smoke tests on the Duo
+        if: steps.duo.outputs.result == 'booted'
+        continue-on-error: true
+        working-directory: focus-ios
+        run: |
+          xcodebuild test-without-building \
+            -project Blockzilla.xcodeproj -scheme Focus \
+            -destination "id=${{ steps.duo.outputs.udid }}" \
+            -testPlan SmokeTest -derivedDataPath ~/DerivedData \
+            -resultBundlePath "$artifacts/SmokeTest.xcresult" \
+            > "$artifacts/smoke.log" 2>&1
+
+      - name: Summary
+        if: always()
+        run: |
+          {
+            echo "### Focus on iPhone Duo"
+            echo "- Xcode: $(head -1 $artifacts/xcode-version.txt 2>/dev/null)"
+            echo "- Duo simulator: ${{ steps.duo.outputs.result || 'not reached' }} ${{ steps.duo.outputs.runtime }}"
+            grep -i duo "$artifacts/devicetypes.txt" | sed 's/^/- device type: /' || echo "- no Duo device type listed"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - uses: actions/upload-artifact@65462800fd760344b1a7b4382951275a0abb4808 # v4.3.3
+        if: always()
+        with:
+          name: duo-probe-${{ github.run_number }}
+          path: /Users/runner/duo-artifacts
+          retention-days: 14
