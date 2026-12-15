@@ -124,15 +124,11 @@ enum UIConstants {
         static let shortcutsBackgroundHeight: CGFloat = 140
         static let shortcutsBackgroundHeightIPad: CGFloat = 176
         static let shortcutsBackgroundWidthIPad: CGFloat = 676
-        static let smallestSplitViewMaxWidthLimit: CGFloat = UIScreen.main.bounds.width * 0.45
         static let iPhoneSEHeight: CGFloat = 568
         static let searchSuggestionsArrowButtonWidth: CGFloat = 30
         static var toolbarHeight: CGFloat = 46
         static let introScreenWidth = 302
-        static let introScreenHeight = UIScreen.main.bounds.width <= 320 ? 420 : 460
         static let introScreenMinimumFontScale: CGFloat = 0.5
-        static let pagerCenterOffsetFromScrollViewBottom = UIScreen.main.bounds.width <= 320 ? 16 : 24
-        static let cardTextLineHeight: CGFloat = UIScreen.main.bounds.width <= 320 ? 2 : 6
         static let actionSheetCellPadding: CGFloat = 16
         static let actionSheetCellHorizontalPadding: CGFloat = 10
         static let actionSheetCellVerticalPadding: CGFloat = 2

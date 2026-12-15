@@ -57,7 +57,9 @@ final class SheetModalViewController: UIViewController {
 
     override func preferredContentSizeDidChange(forChildContentContainer container: UIContentContainer) {
         super.preferredContentSizeDidChange(forChildContentContainer: container)
-        let height = min(container.preferredContentSize.height + metrics.closeButtonSize + metrics.closeButtonInset, metrics.maximumContainerHeight)
+        let preferredHeight = container.preferredContentSize.height + metrics.closeButtonSize + metrics.closeButtonInset
+        let maximumHeight = view.window?.bounds.height ?? view.bounds.height
+        let height = maximumHeight > 0 ? min(preferredHeight, maximumHeight) : preferredHeight
         animateContainerHeight(height)
     }
 

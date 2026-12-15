@@ -117,6 +117,12 @@ final class SearchSuggestionsPromptView: UIView {
             enableButton.leadingAnchor.constraint(equalTo: promptContainer.centerXAnchor, constant: UIConstants.layout.promptButtonCenterOffset)
         ])
     }
+
+    override func didMoveToWindow() {
+        super.didMoveToWindow()
+        setNeedsUpdateConstraints()
+    }
+
     override func updateConstraints() {
         let topPromptContainerConstraint = promptContainer.topAnchor.constraint(equalTo: topAnchor)
         topPromptContainerConstraint.priority = .defaultHigh
@@ -127,10 +133,12 @@ final class SearchSuggestionsPromptView: UIView {
         bottomPromptContainerConstraint.isActive = true
 
         if isIpadView {
-            promptContainer.removeConstraint(heightPromptContainerConstraint)
-            heightPromptContainerConstraint = promptContainer.heightAnchor.constraint(equalToConstant: UIScreen.main.bounds.height * UIConstants.layout.suggestionViewHeightMultiplier)
-            heightPromptContainerConstraint.isActive = true
-            promptContainer.addConstraint(heightPromptContainerConstraint)
+            if let windowHeight = window?.bounds.height {
+                promptContainer.removeConstraint(heightPromptContainerConstraint)
+                heightPromptContainerConstraint = promptContainer.heightAnchor.constraint(equalToConstant: windowHeight * UIConstants.layout.suggestionViewHeightMultiplier)
+                heightPromptContainerConstraint.isActive = true
+                promptContainer.addConstraint(heightPromptContainerConstraint)
+            }
             promptContainer.widthAnchor.constraint(equalTo: widthAnchor, multiplier: UIConstants.layout.suggestionViewWidthMultiplier).isActive = true
             promptContainer.centerXAnchor.constraint(equalTo: centerXAnchor).isActive = true
         } else {
