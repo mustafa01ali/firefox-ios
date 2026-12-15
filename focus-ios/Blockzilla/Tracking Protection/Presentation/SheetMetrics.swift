@@ -13,6 +13,4 @@ public struct SheetMetrics {
     public let shadowOpacity: CGFloat = 0.12
     public let closeButtonSize: CGFloat = 30
     public let closeButtonInset: CGFloat = 16
-
-    public var maximumContainerHeight: CGFloat { UIScreen.main.bounds.height }
 }
