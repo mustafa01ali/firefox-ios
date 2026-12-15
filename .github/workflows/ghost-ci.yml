@@ -1,0 +1,84 @@
+name: "Ghost CI"
+
+on:
+  workflow_dispatch: {}
+  push:
+    branches: [ghost]
+
+concurrency:
+  group: ghost-ci-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: xcode-27
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@692973e3d937129bcbf40652eb9f2f61becf3332 # v4.1.7
+
+      - name: Select the newest Xcode
+        run: |
+          XCODE=$(ls -d /Applications/Xcode_27.*.app | sort -V | tail -1)
+          echo "DEVELOPER_DIR=$XCODE/Contents/Developer" >> "$GITHUB_ENV"
+          DEVELOPER_DIR="$XCODE/Contents/Developer" xcodebuild -version
+
+      - name: Pick an iPhone simulator
+        run: |
+          UDID=$(xcrun simctl list devices available -j | python3 -c '
+          import json, sys
+          devices = json.load(sys.stdin)["devices"]
+          ios = sorted((k for k in devices if ".iOS-" in k), key=lambda k: [int(p) for p in k.split("iOS-")[1].split("-")[:2]])
+          for runtime in reversed(ios):
+              phones = [d for d in devices[runtime] if d["name"].startswith("iPhone") and "Duo" not in d["name"]]
+              if phones:
+                  print(phones[0]["udid"]); break
+          ')
+          test -n "$UDID"
+          echo "SIM=$UDID" >> "$GITHUB_ENV"
+          xcrun simctl list devices | grep "$UDID"
+
+      - name: Bootstrap Focus
+        run: |
+          ./bootstrap.sh focus
+          ./bootstrap.sh firefox --force
+
+      - name: Focus unit tests
+        working-directory: focus-ios
+        run: |
+          set -o pipefail
+          xcodebuild test -project Blockzilla.xcodeproj -scheme Focus -testPlan UnitTests \
+            -destination "id=$SIM" -derivedDataPath ~/DerivedData \
+            -resultBundlePath ~/results/UnitTests.xcresult \
+            COMPILER_INDEX_STORE_ENABLE=NO CODE_SIGNING_ALLOWED=NO \
+            | tee ~/unit.log | grep -E "Test Case .* (passed|failed)|error:|Executed|TEST (SUCCEEDED|FAILED)"
+
+      - name: Package unit tests
+        working-directory: focus-ios/BlockzillaPackage
+        run: |
+          set -o pipefail
+          xcodebuild test -scheme Focus-Package -destination "id=$SIM" \
+            -derivedDataPath ~/DerivedDataPackage -resultBundlePath ~/results/Package.xcresult \
+            | tee ~/package.log | grep -E "error:|Executed|TEST (SUCCEEDED|FAILED)"
+
+      - name: Summary
+        if: always()
+        run: |
+          {
+            echo "### Ghost CI"
+            echo "- Xcode: $(xcodebuild -version | head -1)"
+            echo "- Focus: $(grep -E 'Executed [0-9]+ tests' ~/unit.log 2>/dev/null | tail -1 | sed 's/^[[:space:]]*//')"
+            echo "- Package: $(grep -E 'Executed [0-9]+ tests' ~/package.log 2>/dev/null | tail -1 | sed 's/^[[:space:]]*//')"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - uses: actions/upload-artifact@65462800fd760344b1a7b4382951275a0abb4808 # v4.3.3
+        if: failure()
+        with:
+          name: ghost-ci-${{ github.run_number }}
+          path: |
+            ~/results
+            ~/unit.log
+            ~/package.log
+          retention-days: 14
