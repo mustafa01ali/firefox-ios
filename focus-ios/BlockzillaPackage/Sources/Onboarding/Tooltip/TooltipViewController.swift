@@ -9,6 +9,7 @@ public final class TooltipViewController: UIViewController {
         let tooltipView = TooltipView()
         tooltipView.translatesAutoresizingMaskIntoConstraints = false
         tooltipView.delegate = self
+        tooltipView.drawsGlassBackground = false
         return tooltipView
     }()
 

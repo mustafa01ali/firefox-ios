@@ -43,6 +43,7 @@ protocol LegacyWebControllerDelegate: AnyObject {
     func webControllerShouldScrollToTop(_ controller: LegacyWebController) -> Bool
     func webController(_ controller: LegacyWebController, didUpdateTrackingProtectionStatus trackingStatus: TrackingProtectionStatus, oldTrackingProtectionStatus: TrackingProtectionStatus)
     func webController(_ controller: LegacyWebController, didUpdateFindInPageResults currentResult: Int?, totalResults: Int?)
+    func webController(_ controller: LegacyWebController, didUpdatePageBackgroundColor color: UIColor?)
 }
 
 final class LegacyWebViewController: UIViewController, LegacyWebController {
@@ -70,6 +71,7 @@ final class LegacyWebViewController: UIViewController, LegacyWebController {
     }
 
     private var progressObserver: NSKeyValueObservation?
+    private var pageBackgroundObserver: NSKeyValueObservation?
     private var currentBackForwardItem: WKBackForwardListItem?
     private let trackingProtectionManager: TrackingProtectionManager
     private var cancellable: AnyCancellable?
@@ -89,6 +91,46 @@ final class LegacyWebViewController: UIViewController, LegacyWebController {
 
     var printFormatter: UIPrintFormatter { return browserView.viewPrintFormatter() }
     var scrollView: UIScrollView { return browserView.scrollView }
+
+    /// Whether the page lays out under side safe areas that hold no camera, as in Safari.
+    var extendsUnderSideColumns = false {
+        didSet { (browserView as? PageWebView)?.extendsUnderSideColumns = extendsUnderSideColumns }
+    }
+
+    var sideOcclusionBottom: CGFloat { (browserView as? PageWebView)?.sideOcclusionBottom ?? 0 }
+
+    /// Lays the page out again if the side areas it may run under have changed.
+    func refreshSideColumns() { (browserView as? PageWebView)?.refreshSideColumnsIfNeeded() }
+
+    /// The parts of the web view that the browser's controls cover, which pages lay out around.
+    var obscuredInsets: UIEdgeInsets = .zero {
+        didSet { applyObscuredInsets() }
+    }
+
+    private func applyObscuredInsets() {
+        guard #available(iOS 26.0, *), browserView.obscuredContentInsets != obscuredInsets else { return }
+        let oldTop = browserView.obscuredContentInsets.top
+        let scrollView = browserView.scrollView
+        let wasAtTop = scrollView.contentOffset.y <= -oldTop + 1
+        browserView.obscuredContentInsets = obscuredInsets
+        (browserView as? PageWebView)?.refreshSideColumnsIfNeeded()
+        // WebKit keeps the page where it was when the controls move, as when the iPhone Duo
+        // folds, so bring a page that was at the top back into view below them.
+        if wasAtTop && oldTop != obscuredInsets.top {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { [weak self] in
+                guard let self, scrollView === self.browserView.scrollView, !scrollView.isDragging else { return }
+                scrollView.setContentOffset(CGPoint(x: scrollView.contentOffset.x, y: -self.obscuredInsets.top), animated: false)
+            }
+        }
+        // A bar along the top (iPad, the unfolded iPhone Duo, landscape) gets the hard edge Apple
+        // uses for top toolbars, so text never shows sharply behind its controls. A bar at the
+        // bottom keeps the soft fade.
+        let barIsAtTop = obscuredInsets.top > obscuredInsets.bottom
+        browserView.scrollView.topEdgeEffect.isHidden = false
+        browserView.scrollView.topEdgeEffect.style = barIsAtTop ? .hard : .soft
+        browserView.scrollView.bottomEdgeEffect.isHidden = false
+        browserView.scrollView.bottomEdgeEffect.style = .soft
+    }
 
     var adsTelemetryHelper = AdsTelemetryHelper()
     var searchInContentTelemetry: SearchInContentTelemetry?
@@ -169,17 +211,24 @@ final class LegacyWebViewController: UIViewController, LegacyWebController {
         if #available(iOS 15.0, *) {
             configuration.upgradeKnownHostsToHTTPS = true
         }
-        browserView = WKWebView(frame: .zero, configuration: configuration)
+        let pageView = PageWebView(frame: .zero, configuration: configuration)
+        pageView.extendsUnderSideColumns = extendsUnderSideColumns
+        browserView = pageView
 
         browserView.allowsBackForwardNavigationGestures = true
         browserView.allowsLinkPreview = true
         browserView.scrollView.clipsToBounds = false
+        applyObscuredInsets()
         browserView.scrollView.delegate = self
         browserView.navigationDelegate = self
         browserView.uiDelegate = self
 
         progressObserver = browserView.observe(\WKWebView.estimatedProgress) { (webView, value) in
             self.delegate?.webController(self, didUpdateEstimatedProgress: webView.estimatedProgress)
+        }
+        pageBackgroundObserver = browserView.observe(\WKWebView.underPageBackgroundColor, options: [.initial, .new]) { [weak self] webView, _ in
+            guard let self else { return }
+            self.delegate?.webController(self, didUpdatePageBackgroundColor: webView.underPageBackgroundColor)
         }
 
         if case .on = trackingProtectionManager.trackingProtectionStatus {
@@ -217,6 +266,7 @@ final class LegacyWebViewController: UIViewController, LegacyWebController {
     private func configureRefreshControl() {
         scrollView.refreshControl = UIRefreshControl()
         scrollView.refreshControl?.addTarget(self, action: #selector(reloadPage), for: .valueChanged)
+        scrollView.refreshControl?.tintColor = .clear
     }
 
     @objc
@@ -372,6 +422,13 @@ final class LegacyWebViewController: UIViewController, LegacyWebController {
 
 extension LegacyWebViewController: UIScrollViewDelegate {
     func scrollViewDidScroll(_ scrollView: UIScrollView) {
+        // The page runs under the glass controls, so keep the refresh spinner out of sight there
+        // until the page is pulled down.
+        if let refreshControl = scrollView.refreshControl, !refreshControl.isRefreshing {
+            let restingOffset = -(scrollView.adjustedContentInset.top + obscuredInsets.top)
+            let isPulled = scrollView.contentOffset.y < restingOffset - 1
+            refreshControl.tintColor = isPulled ? .secondaryLabel : .clear
+        }
         delegate?.webController(self, scrollViewDidScroll: scrollView)
     }
 
@@ -668,6 +725,57 @@ extension LegacyWebViewController {
                 UIAction(self.menuAction.copyItem(url: url)),
                 UIAction(self.menuAction.sharePageItem(for: .init(url: url, webViewController: self), sender: self.view, presenter: self))
             ])
+        }
+    }
+}
+
+/// A web view that, like Safari, lays the page out under side safe areas such as the camera
+/// column of the unfolded iPhone Duo, once the page starts below any camera in them.
+final class PageWebView: WKWebView {
+    var extendsUnderSideColumns = false {
+        didSet {
+            guard extendsUnderSideColumns != oldValue else { return }
+            refreshSideColumnsIfNeeded()
+        }
+    }
+
+    private var reportedInsets: UIEdgeInsets?
+
+    /// Cameras settle into place after a rotation or fold, so WebKit is told again once they have.
+    func refreshSideColumnsIfNeeded() {
+        let insets = safeAreaInsets
+        guard insets != reportedInsets else { return }
+        reportedInsets = insets
+        safeAreaInsetsDidChange()
+    }
+
+    /// The bottom of the cameras at the top of the side safe areas, which the page has to start
+    /// below to run under those areas. A camera partway down a side, like the Dynamic Island of
+    /// an iPhone in landscape, keeps the page clear of that side instead.
+    var sideOcclusionBottom: CGFloat {
+        guard extendsUnderSideColumns else { return 0 }
+        return sideOcclusions(in: super.safeAreaInsets).filter { $0.minY <= 1 }.map(\.maxY).max() ?? 0
+    }
+
+    override var safeAreaInsets: UIEdgeInsets {
+        var insets = super.safeAreaInsets
+        guard extendsUnderSideColumns, insets.left > 0 || insets.right > 0 else { return insets }
+        guard #available(iOS 26.0, *) else { return insets }
+        let top = obscuredContentInsets.top
+        let occlusions = sideOcclusions(in: insets)
+        if !occlusions.contains(where: { $0.minX < insets.left && $0.maxY > top + 0.5 }) {
+            insets.left = 0
+        }
+        if !occlusions.contains(where: { $0.maxX > bounds.width - insets.right && $0.maxY > top + 0.5 }) {
+            insets.right = 0
+        }
+        return insets
+    }
+
+    private func sideOcclusions(in insets: UIEdgeInsets) -> [CGRect] {
+        guard #available(iOS 27.1, *), insets.left > 0 || insets.right > 0 else { return [] }
+        return reservedRegions(kind: .occlusion).map(\.frame).filter {
+            $0.minX < insets.left || $0.maxX > bounds.width - insets.right
         }
     }
 }

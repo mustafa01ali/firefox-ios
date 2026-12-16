@@ -7,13 +7,29 @@
   <head>
     <meta name="viewport" content="initial-scale=1, maximum-scale=1">
     <meta charset="UTF-8">
+    <meta name="color-scheme" content="light dark">
     <style>
+      :root {
+        --background: #F6F7FB;
+        --text: #141824;
+        --button: #3D5BD9;
+        --button-text: #FFFFFF;
+      }
+      @media (prefers-color-scheme: dark) {
+        :root {
+          --background: #0B0E18;
+          --text: #E8ECF5;
+          --button: #9DB4FF;
+          --button-text: #0A0D17;
+        }
+      }
+
       body, html {
-        background: #FFFFFF;
-        color: #000000;
+        background: var(--background);
+        color: var(--text);
         font: -apple-system-body;
-        font-size: 16px;
-        font-weight: 1.5;
+        font-size: 17px;
+        line-height: 1.4;
         margin: 0;
         padding: 0;
         height: 100%;
@@ -27,31 +43,32 @@
       }
 
       a {
-        color: #0A9AF4;
+        color: var(--button);
       }
 
       button {
-        width: 80%;
-        max-width: 300px;
+        min-width: 160px;
         border: none;
         height: 48px;
-        background: #0a84ff;
-        font-size: 16px;
+        padding: 0 28px;
+        background: var(--button);
+        font: -apple-system-body;
+        font-size: 17px;
         font-weight: 600;
-        color: white;
-        border-radius: 12px;
-        margin-top: 40px;
+        color: var(--button-text);
+        border-radius: 24px;
+        margin-top: 28px;
       }
 
       .message {
         width: 80%;
-        max-width: 300px;
-        text-align: left;
+        max-width: 320px;
+        text-align: center;
       }
     </style>
   </head>
   <body>
     <div class="message long">%messageLong%</div>
-    <button onclick="window.location.reload()">%button%</div>
+    <button onclick="window.location.reload()">%button%</button>
   </body>
 </html>

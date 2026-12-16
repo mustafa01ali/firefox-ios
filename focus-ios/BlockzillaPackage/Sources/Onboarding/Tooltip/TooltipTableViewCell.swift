@@ -17,6 +17,7 @@ public final class TooltipTableViewCell: UITableViewCell {
     public convenience init(title: String, body: String, style: UITableViewCell.CellStyle = .default, reuseIdentifier: String? = nil) {
         self.init(style: style, reuseIdentifier: reuseIdentifier)
         tooltip.set(title: title, body: body)
+        if #available(iOS 26, *) { backgroundColor = .clear }
         contentView.addSubview(tooltip)
         NSLayoutConstraint.activate([
             tooltip.topAnchor.constraint(equalTo: contentView.topAnchor),
