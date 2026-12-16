@@ -60,7 +60,8 @@ final class SiriShortcuts {
     func hasAddedActivity(type: SiriShortcuts.activityType, _ completion: @escaping (_ result: Bool) -> Void) {
         INVoiceShortcutCenter.shared.getAllVoiceShortcuts { (voiceShortcuts, error) in
             DispatchQueue.main.async {
-                guard let voiceShortcuts = voiceShortcuts else { return }
+                // Without Siri access the rows still need their labels.
+                guard let voiceShortcuts = voiceShortcuts else { completion(false); return }
                 // First, check for userActivity, which is for shortcuts that work in the foreground
                 var foundShortcut = voiceShortcuts.first(where: { (attempt) in
                     attempt.shortcut.userActivity?.activityType == type.rawValue

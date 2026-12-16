@@ -51,6 +51,23 @@ final class ShareTrackersViewController: UIViewController {
         button.contentEdgeInsets = UIEdgeInsets(top: CGFloat.trackerStatsShareButtonTopBottomPadding, left: CGFloat.trackerStatsShareButtonLeadingTrailingPadding, bottom: CGFloat.trackerStatsShareButtonTopBottomPadding, right: CGFloat.trackerStatsShareButtonLeadingTrailingPadding)
         button.setContentCompressionResistancePriority(.required, for: .horizontal)
         button.setContentHuggingPriority(.required, for: .horizontal)
+        if #available(iOS 26.0, *) {
+            // A small glass capsule with the share symbol instead of a hairline box.
+            var configuration = UIButton.Configuration.glass()
+            configuration.title = UIConstants.strings.share
+            configuration.image = UIImage(systemName: "square.and.arrow.up")
+            configuration.preferredSymbolConfigurationForImage = UIImage.SymbolConfiguration(pointSize: 13, weight: .medium)
+            configuration.imagePadding = 6
+            configuration.baseForegroundColor = .primaryText
+            configuration.titleTextAttributesTransformer = UIConfigurationTextAttributesTransformer { attributes in
+                var attributes = attributes
+                attributes.font = .footnote14
+                return attributes
+            }
+            configuration.contentInsets = NSDirectionalEdgeInsets(top: 8, leading: 14, bottom: 8, trailing: 14)
+            button.layer.borderWidth = 0
+            button.configuration = configuration
+        }
         return button
     }()
 

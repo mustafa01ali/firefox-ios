@@ -104,20 +104,22 @@ final class HomeViewController: UIViewController {
                 )))
     }
 
+    override func viewWillLayoutSubviews() {
+        super.viewWillLayoutSubviews()
+        rotated()
+    }
+
+    /// Decides from the window's shape rather than the device orientation, which doesn't
+    /// describe the screen the app is on, as on the iPhone Duo.
     @objc
     private func rotated() {
-        if UIApplication.shared.orientation?.isLandscape == true {
-            if traitCollection.horizontalSizeClass == .regular && traitCollection.verticalSizeClass == .regular {
-                // On iPad in landscape we only show the tips.
-                hideTextLogo()
-                showTips()
-            } else {
-                // On iPhone in landscape we show neither.
-                hideTextLogo()
-                hideTips()
-            }
+        if traitCollection.verticalSizeClass == .compact {
+            // A short window, as an iPhone in landscape, keeps the logo but has no room for tips.
+            showTextLogo()
+            hideTips()
         } else {
-            // In portrait on any form factor we show both.
+            // Any window with the height for them, including a wide iPad or the unfolded
+            // iPhone Duo, shows both.
             showTextLogo()
             showTips()
         }
