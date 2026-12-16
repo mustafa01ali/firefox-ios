@@ -34,3 +34,28 @@ so the two disagreed on the inner screen:
   measured against the window's own screen, and the suggestions prompt and the tracking
   protection sheet use the window's height.
 - The bottom toolbar, the home logo, the tips and the shortcuts stay inside the safe area.
+
+## Outer screen: toolbar as a side rail
+
+On the outer screen the bottom toolbar took 78 pt of height (44 pt of buttons plus the 34 pt home
+indicator area), while the 84 pt column beside the content held only the camera and the status
+bar. Focus now puts back, forward, erase and the menu in that column as a vertical rail, near the
+bottom where the thumb reaches, and drops the bottom toolbar. The web page goes from 382 × 544 pt
+to 382 × 592 pt. `outer-screen-side-rail.png` compares the two.
+
+- `BrowserLayout.sideRailEdge(for:)` chooses the rail when the safe area has a wide inset on one
+  side only. That is the Duo's outer screen and not any other iPhone, iPad or split view, which
+  keep the bottom toolbar. Layouts with the tools in the URL bar never get a rail.
+- On iOS 27.2 and later the buttons sit in the system's bar region for that edge
+  (`layoutGuide(for: .bar(onEdge:))`). On the outer screen that is the column below the camera,
+  `{394, 174, 48, 470}` in window coordinates, which matches the camera's occlusion region that
+  `reservedRegions(kind: .occlusion)` reports.
+- The rail stays put while the URL bar collapses on scroll, because it takes no page height.
+
+## Testing folds
+
+Xcode 27.3 can fold the simulator from a UI test: `XCUIDevice.shared.hinge?.angle` (0 closed,
+`.pi` open). The setter works only on the iOS 27.3 runtime (`iOS-27-3`). On the 27.2 iPhone Duo
+runtime, setting or reading the angle is "unsupported on this device". `fold-postures.png` shows
+both screens folded and unfolded with the app open. Folding while browsing moves Focus between
+the rail on the outer screen and the toolset in the URL bar on the inner screen, and back.

@@ -81,13 +81,21 @@ final class BrowserViewController: UIViewController {
     private var homeViewContainer = UIView()
 
     fileprivate var showsToolsetInURLBar = false {
+        didSet { updateBrowserBottomConstraint() }
+    }
+
+    /// Whether the toolbar stands in an unused safe-area column beside the web content, such as the
+    /// camera column of the iPhone Duo outer screen, instead of taking a row below it.
+    private var sideRailEdge: UIRectEdge? {
         didSet {
-            if showsToolsetInURLBar {
-                browserBottomConstraint.deactivate()
-            } else {
-                browserBottomConstraint.activate()
-            }
+            guard sideRailEdge != oldValue, isViewLoaded else { return }
+            addBrowserToolbarConstraints()
+            updateBrowserBottomConstraint()
         }
+    }
+
+    private var toolbarCollapseDistance: CGFloat {
+        sideRailEdge == nil ? UIConstants.layout.browserToolbarHeight + view.safeAreaInsets.bottom : 0
     }
 
     private let searchSuggestionsDebouncer = Debouncer(timeInterval: 0.1)
@@ -239,10 +247,7 @@ final class BrowserViewController: UIViewController {
             make.height.equalTo(mainContainerView).multipliedBy(0.6).priority(500)
         }
 
-        browserToolbar.snp.makeConstraints { make in
-            make.leading.trailing.equalTo(mainContainerView)
-            toolbarBottomConstraint = make.bottom.equalTo(mainContainerView).constraint
-        }
+        addBrowserToolbarConstraints()
 
         homeViewContainer.snp.makeConstraints { make in
             make.top.equalTo(mainContainerView.safeAreaLayoutGuide.snp.top)
@@ -755,6 +760,44 @@ final class BrowserViewController: UIViewController {
         NSLayoutConstraint.activate([topConstraint, bottomConstraint, leadingConstraint, trailingConstraint])
     }
 
+    private func addBrowserToolbarConstraints() {
+        browserToolbar.railEdge = sideRailEdge
+        browserToolbar.snp.remakeConstraints { make in
+            switch sideRailEdge {
+            case .some(.right):
+                make.top.equalTo(urlBarContainer.snp.bottom)
+                make.leading.equalTo(mainContainerView.safeAreaLayoutGuide.snp.trailing)
+                make.trailing.equalTo(mainContainerView)
+            case .some:
+                make.top.equalTo(urlBarContainer.snp.bottom)
+                make.leading.equalTo(mainContainerView)
+                make.trailing.equalTo(mainContainerView.safeAreaLayoutGuide.snp.leading)
+            case .none:
+                make.leading.trailing.equalTo(mainContainerView)
+            }
+            toolbarBottomConstraint = make.bottom.equalTo(mainContainerView).constraint
+        }
+    }
+
+    private func updateBrowserBottomConstraint() {
+        guard let browserBottomConstraint else { return }
+        if showsToolsetInURLBar || sideRailEdge != nil {
+            browserBottomConstraint.deactivate()
+        } else {
+            browserBottomConstraint.activate()
+        }
+    }
+
+    private func updateSideRail() {
+        let canUseSideRail = !showsToolsetInURLBar && !isIPadRegularDimensions
+        sideRailEdge = canUseSideRail ? BrowserLayout.sideRailEdge(for: view.safeAreaInsets) : nil
+    }
+
+    override func viewSafeAreaInsetsDidChange() {
+        super.viewSafeAreaInsetsDidChange()
+        updateSideRail()
+    }
+
     override func updateViewConstraints() {
         super.updateViewConstraints()
         alertStackView.snp.remakeConstraints { make in
@@ -763,7 +806,7 @@ final class BrowserViewController: UIViewController {
 
             if let keyboardHeight = keyboardState?.intersectionHeightForView(view: self.view), keyboardHeight > 0 {
                 make.bottom.equalTo(self.view).offset(-keyboardHeight)
-            } else if !browserToolbar.isHidden {
+            } else if !browserToolbar.isHidden && sideRailEdge == nil {
                 // is an iPhone
                 make.bottom.equalTo(self.browserToolbar.snp.top).priority(.low)
                 make.bottom.lessThanOrEqualTo(self.view.safeAreaLayoutGuide.snp.bottom).priority(.required)
@@ -1045,6 +1088,7 @@ final class BrowserViewController: UIViewController {
         showsToolsetInURLBar = layout.showsToolsetInURLBar
         isIPadRegularDimensions = layout.isRegular
         urlBar.isIPadRegularDimensions = isIPadRegularDimensions
+        updateSideRail()
 
         if urlBar.state == .default {
             urlBar.snp.removeConstraints()
@@ -1846,7 +1890,7 @@ extension BrowserViewController: LegacyWebControllerDelegate {
             return
         }
 
-        let pageExtendsBeyondScrollView = scrollView.frame.height + (UIConstants.layout.browserToolbarHeight + view.safeAreaInsets.bottom) + UIConstants.layout.urlBarHeight < scrollView.contentSize.height
+        let pageExtendsBeyondScrollView = scrollView.frame.height + toolbarCollapseDistance + UIConstants.layout.urlBarHeight < scrollView.contentSize.height
         let toolbarsHiddenAtTopOfPage = scrollView.contentOffset.y <= 0 && scrollBarOffsetAlpha > 0
 
         guard isDragging, (dragDelta < 0 && pageExtendsBeyondScrollView) || toolbarsHiddenAtTopOfPage || scrollBarState == .transitioning else { return }
@@ -1872,7 +1916,7 @@ extension BrowserViewController: LegacyWebControllerDelegate {
         }
 
         self.urlBarTopConstraint.update(offset: -scrollBarOffsetAlpha * (UIConstants.layout.urlBarHeight - UIConstants.layout.collapsedUrlBarHeight))
-        self.toolbarBottomConstraint.update(offset: scrollBarOffsetAlpha * (UIConstants.layout.browserToolbarHeight + view.safeAreaInsets.bottom))
+        self.toolbarBottomConstraint.update(offset: scrollBarOffsetAlpha * toolbarCollapseDistance)
         updateViewConstraints()
         scrollView.bounds.origin.y += (lastOffsetAlpha - scrollBarOffsetAlpha) * UIConstants.layout.urlBarHeight
 
@@ -1972,7 +2016,7 @@ extension BrowserViewController: LegacyWebControllerDelegate {
             animations: {
                 self.urlBar.collapsedState = .collapsed
                 self.urlBarTopConstraint.update(offset: -UIConstants.layout.urlBarHeight + UIConstants.layout.collapsedUrlBarHeight)
-                self.toolbarBottomConstraint.update(offset: UIConstants.layout.browserToolbarHeight + self.view.safeAreaInsets.bottom)
+                self.toolbarBottomConstraint.update(offset: self.toolbarCollapseDistance)
                 scrollView.bounds.origin.y += (self.scrollBarOffsetAlpha - 1) * UIConstants.layout.urlBarHeight
                 self.scrollBarOffsetAlpha = 1
                 self.view.layoutIfNeeded()

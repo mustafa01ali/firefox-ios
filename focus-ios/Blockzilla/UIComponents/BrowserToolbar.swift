@@ -57,6 +57,23 @@ public final class BrowserToolbar: UIView {
         return contextMenuButton
     }()
 
+    /// The screen edge the toolbar stands on as a vertical rail beside the web content,
+    /// or `nil` for a horizontal toolbar below it.
+    public var railEdge: UIRectEdge? {
+        didSet {
+            guard railEdge != oldValue else { return }
+            stackView.axis = railEdge == nil ? .horizontal : .vertical
+            stackView.distribution = railEdge == nil ? .fillEqually : .equalCentering
+            contextMenuButton.contentEdgeInsets = railEdge == nil ? UIConstants.layout.toolbarButtonInsets : .zero
+            NSLayoutConstraint.deactivate(railConstraints + horizontalConstraints)
+            railConstraints = railEdge.map(makeRailConstraints) ?? []
+            NSLayoutConstraint.activate(railEdge == nil ? horizontalConstraints : railConstraints)
+        }
+    }
+
+    private var horizontalConstraints: [NSLayoutConstraint] = []
+    private var railConstraints: [NSLayoutConstraint] = []
+
     public var contextMenuButtonAnchor: UIView { contextMenuButton }
     public var deleteButtonAnchor: UIView { deleteButton }
 
@@ -87,14 +104,35 @@ public final class BrowserToolbar: UIView {
             background.topAnchor.constraint(equalTo: topAnchor),
             background.leadingAnchor.constraint(equalTo: leadingAnchor),
             background.trailingAnchor.constraint(equalTo: trailingAnchor),
-            background.bottomAnchor.constraint(equalTo: bottomAnchor),
+            background.bottomAnchor.constraint(equalTo: bottomAnchor)
+        ])
 
+        horizontalConstraints = [
             stackView.topAnchor.constraint(equalTo: topAnchor),
             stackView.leadingAnchor.constraint(equalTo: safeAreaLayoutGuide.leadingAnchor),
             stackView.trailingAnchor.constraint(equalTo: safeAreaLayoutGuide.trailingAnchor),
             stackView.bottomAnchor.constraint(equalTo: safeAreaLayoutGuide.bottomAnchor),
             stackView.heightAnchor.constraint(equalToConstant: UIConstants.layout.browserToolbarHeight)
-        ])
+        ]
+        NSLayoutConstraint.activate(horizontalConstraints)
+    }
+
+    /// Pins the buttons to the bottom of the system's bar region on `edge`, which keeps them clear
+    /// of the camera on iPhone Duo, or to the bottom of the whole toolbar before iOS 27.2.
+    private func makeRailConstraints(edge: UIRectEdge) -> [NSLayoutConstraint] {
+        var guide: UILayoutGuide = safeAreaLayoutGuide
+        if #available(iOS 27.2, *) {
+            guide = layoutGuide(for: .bar(onEdge: edge))
+        }
+        let height = stackView.heightAnchor.constraint(equalToConstant: UIConstants.layout.browserToolbarHeight * 4)
+        height.priority = .defaultHigh
+        return [
+            stackView.topAnchor.constraint(greaterThanOrEqualTo: guide.topAnchor),
+            stackView.leadingAnchor.constraint(equalTo: leadingAnchor),
+            stackView.trailingAnchor.constraint(equalTo: trailingAnchor),
+            stackView.bottomAnchor.constraint(equalTo: guide.bottomAnchor),
+            height
+        ]
     }
 
     required init?(coder aDecoder: NSCoder) {

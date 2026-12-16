@@ -41,6 +41,18 @@ final class BrowserLayoutTests: XCTestCase {
                        BrowserLayout(horizontalSizeClass: .regular, verticalSizeClass: .regular))
     }
 
+    func testDuoOuterScreenCameraColumnTakesTheRail() {
+        let insets = UIEdgeInsets(top: 0, left: 0, bottom: 34, right: 84)
+        XCTAssertEqual(BrowserLayout.sideRailEdge(for: insets), .right)
+        XCTAssertEqual(BrowserLayout.sideRailEdge(for: UIEdgeInsets(top: 0, left: 84, bottom: 34, right: 0)), .left)
+    }
+
+    func testEvenOrNarrowInsetsKeepTheBottomToolbar() {
+        XCTAssertNil(BrowserLayout.sideRailEdge(for: UIEdgeInsets(top: 62, left: 0, bottom: 34, right: 0)))
+        XCTAssertNil(BrowserLayout.sideRailEdge(for: UIEdgeInsets(top: 0, left: 62, bottom: 21, right: 62)))
+        XCTAssertNil(BrowserLayout.sideRailEdge(for: UIEdgeInsets(top: 0, left: 0, bottom: 34, right: 44)))
+    }
+
     func testSmallestSplitViewIsMeasuredAgainstTheWindowsScreen() {
         XCTAssertTrue(BrowserLayout.isSmallestSplitView(width: 320, screenWidth: 1024))
         XCTAssertFalse(BrowserLayout.isSmallestSplitView(width: 507, screenWidth: 1024))

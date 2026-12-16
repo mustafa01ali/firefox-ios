@@ -26,6 +26,16 @@ public struct BrowserLayout: Equatable {
                   verticalSizeClass: traitCollection.verticalSizeClass)
     }
 
+    /// The side of the window where the toolbar can stand as a vertical rail: a safe-area inset at
+    /// least `minimumWidth` wide on that side and almost none on the other, such as the camera column
+    /// beside the outer screen of iPhone Duo. `nil` when the insets are even, as on any other iPhone.
+    public static func sideRailEdge(for insets: UIEdgeInsets, minimumWidth: CGFloat = 60) -> UIRectEdge? {
+        let narrowInset: CGFloat = 20
+        if insets.right >= minimumWidth && insets.left < narrowInset { return .right }
+        if insets.left >= minimumWidth && insets.right < narrowInset { return .left }
+        return nil
+    }
+
     /// Whether `width` is the narrowest split view, under 45% of the width of the window's screen.
     public static func isSmallestSplitView(width: CGFloat, screenWidth: CGFloat) -> Bool {
         return width < screenWidth * 0.45
