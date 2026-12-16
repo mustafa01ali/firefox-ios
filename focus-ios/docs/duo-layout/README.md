@@ -86,3 +86,29 @@ Liquid Glass: the toolbar buttons sit in one interactive glass capsule (floating
 iPhone, upright in the rail on the Duo's outer screen), the URL field is a glass capsule, and the
 URL bar's buttons use the `.glass()` button style. Earlier systems keep the previous look.
 `glass-everywhere.png` shows the Duo closed and open, an iPhone 18 Pro and an iPad mini.
+
+## Redesign: the page under floating glass
+
+The browser now follows Safari's Liquid Glass layout. On iOS 26 and later:
+
+- **One bar at the bottom on phones.** On iPhone in portrait and on the Duo's outer screen, the
+  URL field is a floating glass capsule at the bottom, within reach of the thumb. It rides on the
+  keyboard while typing. Back sits to its left; the menu (`…`) and Erase sit to its right.
+  Erase is the one prominent, tinted button. Wide layouts (Duo open, iPad, iPhone in landscape)
+  keep the bar at the top, with back and forward grouped in one capsule.
+- **The page fills the screen.** The web view runs under the status bar and the controls, which
+  tell WebKit what they cover through `WKWebView.obscuredContentInsets`. A soft scroll edge
+  effect fades the page where it meets the controls.
+- **Only controls that work are shown.** Back appears once there is somewhere to go back to. On
+  the phone row, forward is in the menu and the edge swipe, as in Safari. The Duo's camera column
+  has room for both, so the rail shows back and forward at the top and the menu and Erase at the
+  bottom.
+- **Shrink, don't hide.** Scrolling down shrinks the bar to a small glass capsule with the domain,
+  and the controls beside it fade away. Scrolling back up brings them back.
+- **System symbols.** `chevron.backward`, `chevron.forward`, `trash` and `ellipsis` replace the
+  custom icons.
+
+Folding mid-page moves the bar between the bottom and the top and keeps the top of the page clear
+of it. The home screen now decides whether to show the logo from its window's shape rather than
+the device orientation, which was wrong after folding. `redesign-iphone.png`,
+`redesign-outer.png`, `redesign-wide.png` and `redesign-ipad.png` show each layout.

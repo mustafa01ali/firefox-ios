@@ -55,10 +55,14 @@ final class BrowserViewController: UIViewController {
     private let shortcutsContainer = UIStackView()
     private let shortcutsBackground = UIView()
 
-    private var toolbarBottomConstraint: Constraint!
     private var urlBarTopConstraint: Constraint!
     private var homeViewBottomConstraint: Constraint!
-    private var browserBottomConstraint: Constraint!
+    private var webViewConstraints: [NSLayoutConstraint] = []
+    private var urlBarSideConstraints: [NSLayoutConstraint] = []
+    private lazy var scrollEdgeInteraction: UIInteraction? = {
+        guard #available(iOS 26.0, *) else { return nil }
+        return UIScrollEdgeElementContainerInteraction()
+    }()
     private var lastScrollOffset = CGPoint.zero
     private var lastScrollTranslation = CGPoint.zero
     private var scrollBarOffsetAlpha: CGFloat = 0
@@ -81,8 +85,12 @@ final class BrowserViewController: UIViewController {
     private var homeViewContainer = UIView()
 
     fileprivate var showsToolsetInURLBar = false {
-        didSet { updateBrowserBottomConstraint() }
+        didSet { updateWebViewConstraints() }
     }
+
+    /// Whether the URL bar floats at the bottom of the screen, within reach of the thumb, with
+    /// the browsing controls beside it. Otherwise it sits at the top with the controls inside it.
+    private var urlBarAtBottom: Bool { !showsToolsetInURLBar }
 
     /// Whether the toolbar stands in an unused safe-area column beside the web content, such as the
     /// camera column of the iPhone Duo outer screen, instead of taking a row below it.
@@ -90,7 +98,7 @@ final class BrowserViewController: UIViewController {
         didSet {
             guard sideRailEdge != oldValue, isViewLoaded else { return }
             addBrowserToolbarConstraints()
-            updateBrowserBottomConstraint()
+            updateURLBarSideConstraints()
         }
     }
 
@@ -99,9 +107,19 @@ final class BrowserViewController: UIViewController {
     /// page's color while browsing.
     private let pageBackdropView = UIView()
 
-    private var toolbarCollapseDistance: CGFloat {
-        sideRailEdge == nil ? UIConstants.layout.browserToolbarHeight + view.safeAreaInsets.bottom : 0
+    /// How far the URL bar moves while the page scrolls: down toward the home indicator at the
+    /// bottom, or up under the status bar at the top.
+    private var urlBarCollapseOffset: CGFloat {
+        if urlBarAtBottom {
+            return view.safeAreaInsets.bottom + 4
+        }
+        // With Liquid Glass the collapsed domain sits in its own capsule just below the status bar.
+        return Glass.isAvailable ? -(UIConstants.layout.urlBarHeight / 2 - 20) : -(UIConstants.layout.urlBarHeight - UIConstants.layout.collapsedUrlBarHeight)
     }
+
+    /// Before Liquid Glass the web view resizes as the URL bar at the top collapses, so the page
+    /// is scrolled to keep its content in place.
+    private var compensatesScrollForCollapse: Bool { !Glass.isAvailable && !urlBarAtBottom }
 
     private let searchSuggestionsDebouncer = Debouncer(timeInterval: 0.1)
     private var shouldEnsureBrowsingMode = false
@@ -251,28 +269,6 @@ final class BrowserViewController: UIViewController {
             make.edges.equalTo(mainContainerView)
         }
 
-        urlBarContainer.snp.makeConstraints { make in
-            make.top.leading.trailing.equalTo(mainContainerView)
-            make.height.equalTo(mainContainerView).multipliedBy(0.6).priority(500)
-        }
-
-        addBrowserToolbarConstraints()
-
-        homeViewContainer.snp.makeConstraints { make in
-            make.top.equalTo(mainContainerView.safeAreaLayoutGuide.snp.top)
-            make.leading.trailing.equalTo(mainContainerView)
-            homeViewBottomConstraint = make.bottom.equalTo(mainContainerView).constraint
-            homeViewBottomConstraint.activate()
-        }
-
-        addWebViewConstraints()
-
-        legacyWebViewContainer.snp.makeConstraints { make in
-            browserBottomConstraint = make.bottom.equalTo(browserToolbar.snp.top).priority(1000).constraint
-            if !showsToolsetInURLBar {
-                browserBottomConstraint.activate()
-            }
-        }
 
         view.addSubview(alertStackView)
         alertStackView.axis = .vertical
@@ -286,11 +282,7 @@ final class BrowserViewController: UIViewController {
         bindUrlBarViewModel()
         updateViewConstraints()
 
-        overlayView.snp.makeConstraints { make in
-            make.top.equalTo(urlBarContainer.snp.bottom)
-            make.leading.trailing.equalTo(mainContainerView)
-            make.bottom.equalToSuperview().inset(UIConstants.layout.tipViewHeight)
-        }
+        addOverlayConstraints()
 
         // Listen for request desktop site notifications
         NotificationCenter.default.addObserver(forName: Notification.Name(rawValue: UIConstants.strings.requestDesktopNotification), object: nil, queue: nil) { [weak self] _ in
@@ -692,7 +684,7 @@ final class BrowserViewController: UIViewController {
     }
 
     private func createURLBar() {
-        urlBar = URLBar(viewModel: urlBarViewModel)
+        urlBar = URLBar(viewModel: urlBarViewModel, isAtBottom: urlBarAtBottom)
         urlBar.delegate = self
         urlBar.isIPadRegularDimensions = isIPadRegularDimensions
         urlBar.shouldShowToolset = showsToolsetInURLBar
@@ -746,54 +738,175 @@ final class BrowserViewController: UIViewController {
 
     private func addURLBarConstraints() {
         urlBar.snp.makeConstraints { make in
-            urlBarTopConstraint = make.top.equalTo(mainContainerView.safeAreaLayoutGuide.snp.top).constraint
-
-            if isIPadRegularDimensions {
-                make.leading.trailing.equalToSuperview()
-                make.centerX.equalToSuperview()
-                make.bottom.equalTo(urlBarContainer)
+            if urlBarAtBottom {
+                urlBarTopConstraint = make.bottom.equalTo(view.keyboardLayoutGuide.snp.top).constraint
             } else {
-                make.bottom.equalTo(urlBarContainer)
+                urlBarTopConstraint = make.top.equalTo(mainContainerView.safeAreaLayoutGuide.snp.top).constraint
                 make.leading.trailing.equalToSuperview()
+            }
+        }
+        urlBarContainer.snp.remakeConstraints { make in
+            make.leading.trailing.equalTo(mainContainerView)
+            if urlBarAtBottom {
+                make.top.equalTo(urlBar)
+                make.bottom.equalTo(mainContainerView)
+            } else {
+                make.top.equalTo(mainContainerView)
+                make.bottom.equalTo(urlBar)
+            }
+        }
+        addBrowserToolbarConstraints()
+        updateURLBarSideConstraints()
+        if overlayView.superview != nil {
+            addHomeViewConstraints()
+            addOverlayConstraints()
+        }
+    }
+
+    /// Recreates the URL bar for the other placement, keeping the page it shows.
+    private func rebuildURLBar() {
+        let wasBrowsing = urlBar.inBrowsingMode
+        let url = urlBar.url
+        urlBar.dismiss()
+        urlBar.removeFromSuperview()
+        createURLBar()
+        if wasBrowsing {
+            urlBar.inBrowsingMode = true
+            urlBar.url = url
+        }
+        urlBar.overrideUserInterfaceStyle = browserToolbar.overrideUserInterfaceStyle
+        updateLockIcon(trackingProtectionStatus: trackingProtectionManager.trackingProtectionStatus)
+        updateURLBarSideConstraints()
+    }
+
+    /// Fits the URL bar at the bottom between the browsing controls while a page shows, or
+    /// across the screen while editing, on the home screen, and beside a side rail.
+    private func updateURLBarSideConstraints() {
+        NSLayoutConstraint.deactivate(urlBarSideConstraints)
+        urlBarSideConstraints = []
+        guard let urlBar, urlBar.superview != nil, urlBarAtBottom else { return }
+        let safeArea = mainContainerView.safeAreaLayoutGuide
+        if urlBar.inBrowsingMode && !urlBar.isEditing && sideRailEdge == nil {
+            urlBarSideConstraints = [
+                urlBar.leadingAnchor.constraint(equalTo: browserToolbar.urlBarLayoutGuide.leadingAnchor),
+                urlBar.trailingAnchor.constraint(equalTo: browserToolbar.urlBarLayoutGuide.trailingAnchor)
+            ]
+        } else {
+            urlBarSideConstraints = [
+                urlBar.leadingAnchor.constraint(equalTo: safeArea.leadingAnchor, constant: 16),
+                urlBar.trailingAnchor.constraint(equalTo: safeArea.trailingAnchor, constant: sideRailEdge == .right ? -4 : -16)
+            ]
+        }
+        NSLayoutConstraint.activate(urlBarSideConstraints)
+    }
+
+    private func addHomeViewConstraints() {
+        homeViewContainer.snp.remakeConstraints { make in
+            make.top.equalTo(mainContainerView.safeAreaLayoutGuide.snp.top)
+            make.leading.trailing.equalTo(mainContainerView)
+            if urlBarAtBottom {
+                homeViewBottomConstraint = make.bottom.equalTo(urlBar.snp.top).constraint
+            } else {
+                homeViewBottomConstraint = make.bottom.equalTo(mainContainerView).constraint
             }
         }
     }
 
-    private func addWebViewConstraints() {
-        let topConstraint = legacyWebViewContainer.topAnchor.constraint(equalTo: urlBarContainer.bottomAnchor)
-        topConstraint.priority = .defaultLow
-        let bottomConstraint = legacyWebViewContainer.bottomAnchor.constraint(equalTo: mainContainerView.bottomAnchor)
-        bottomConstraint.priority = .defaultLow
-        let leadingConstraint = legacyWebViewContainer.leadingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.leadingAnchor)
-        let trailingConstraint = legacyWebViewContainer.trailingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.trailingAnchor)
-        NSLayoutConstraint.activate([topConstraint, bottomConstraint, leadingConstraint, trailingConstraint])
+    private func addOverlayConstraints() {
+        overlayView.snp.remakeConstraints { make in
+            make.leading.trailing.equalTo(mainContainerView)
+            if urlBarAtBottom {
+                make.top.equalTo(mainContainerView.safeAreaLayoutGuide)
+                make.bottom.equalTo(urlBarContainer.snp.top)
+            } else {
+                make.top.equalTo(urlBarContainer.snp.bottom)
+                make.bottom.equalToSuperview().inset(UIConstants.layout.tipViewHeight)
+            }
+        }
+    }
+
+    /// With Liquid Glass the page fills the screen under the controls, which tell it what they
+    /// cover. Before, it sits between them.
+    private func updateWebViewConstraints() {
+        guard legacyWebViewContainer.superview != nil else { return }
+        legacyWebViewContainer.translatesAutoresizingMaskIntoConstraints = false
+        NSLayoutConstraint.deactivate(webViewConstraints)
+        var top = legacyWebViewContainer.topAnchor.constraint(equalTo: mainContainerView.topAnchor)
+        var bottom = legacyWebViewContainer.bottomAnchor.constraint(equalTo: mainContainerView.bottomAnchor)
+        if !Glass.isAvailable {
+            if urlBarAtBottom {
+                top = legacyWebViewContainer.topAnchor.constraint(equalTo: mainContainerView.safeAreaLayoutGuide.topAnchor)
+                bottom = legacyWebViewContainer.bottomAnchor.constraint(equalTo: urlBarContainer.topAnchor)
+            } else {
+                top = legacyWebViewContainer.topAnchor.constraint(equalTo: urlBarContainer.bottomAnchor)
+            }
+        }
+        webViewConstraints = [
+            top,
+            bottom,
+            legacyWebViewContainer.leadingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.leadingAnchor),
+            legacyWebViewContainer.trailingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.trailingAnchor)
+        ]
+        NSLayoutConstraint.activate(webViewConstraints)
+    }
+
+    /// Tells the page which of its edges the status bar and the URL bar cover when it is fully
+    /// shown, and where the scroll edge effect should soften the page behind them.
+    private func updateWebViewObscuredInsets() {
+        guard Glass.isAvailable, let urlBar, urlBar.superview != nil else { return }
+        let safeArea = view.safeAreaInsets
+        // The fully shown bar's height, so the page doesn't reflow as the bar shrinks or moves.
+        let barHeight = urlBarAtBottom ? BrowserToolbar.controlSize + 8 : UIConstants.layout.urlBarHeight
+        var insets = UIEdgeInsets(top: safeArea.top, left: 0, bottom: safeArea.bottom, right: 0)
+        if urlBarAtBottom {
+            insets.bottom += barHeight
+        } else {
+            insets.top += barHeight
+        }
+        webViewController.obscuredInsets = insets
+        if #available(iOS 26.0, *), let interaction = scrollEdgeInteraction as? UIScrollEdgeElementContainerInteraction {
+            let host: UIView = urlBarAtBottom ? browserToolbar : urlBarContainer
+            if interaction.view !== host {
+                interaction.view?.removeInteraction(interaction)
+                host.addInteraction(interaction)
+            }
+            interaction.scrollView = webViewController.scrollView
+            interaction.edge = urlBarAtBottom ? .bottom : .top
+        }
+    }
+
+    override func viewDidLayoutSubviews() {
+        super.viewDidLayoutSubviews()
+        // Wait for the layout to settle, so a fold or rotation hands the page only its final insets.
+        DispatchQueue.main.async { [weak self] in
+            self?.updateWebViewObscuredInsets()
+        }
     }
 
     private func addBrowserToolbarConstraints() {
-        browserToolbar.railEdge = sideRailEdge
+        browserToolbar.placement = sideRailEdge.map { .rail($0) } ?? .row
         browserToolbar.snp.remakeConstraints { make in
             switch sideRailEdge {
             case .some(.right):
                 make.top.equalTo(mainContainerView)
                 make.leading.equalTo(mainContainerView.safeAreaLayoutGuide.snp.trailing)
                 make.trailing.equalTo(mainContainerView)
+                make.bottom.equalTo(mainContainerView)
             case .some:
                 make.top.equalTo(mainContainerView)
                 make.leading.equalTo(mainContainerView)
                 make.trailing.equalTo(mainContainerView.safeAreaLayoutGuide.snp.leading)
+                make.bottom.equalTo(mainContainerView)
             case .none:
                 make.leading.trailing.equalTo(mainContainerView)
+                if urlBarAtBottom, let urlBar, urlBar.superview != nil {
+                    make.top.equalTo(urlBar)
+                    make.bottom.equalTo(urlBar)
+                } else {
+                    make.height.equalTo(UIConstants.layout.browserToolbarHeight)
+                    make.bottom.equalTo(mainContainerView.safeAreaLayoutGuide)
+                }
             }
-            toolbarBottomConstraint = make.bottom.equalTo(mainContainerView).constraint
-        }
-    }
-
-    private func updateBrowserBottomConstraint() {
-        guard let browserBottomConstraint else { return }
-        if showsToolsetInURLBar || sideRailEdge != nil {
-            browserBottomConstraint.deactivate()
-        } else {
-            browserBottomConstraint.activate()
         }
     }
 
@@ -808,7 +921,7 @@ final class BrowserViewController: UIViewController {
             self.urlBarContainer.overrideUserInterfaceStyle = self.browserToolbar.overrideUserInterfaceStyle
             self.urlBar?.overrideUserInterfaceStyle = self.browserToolbar.overrideUserInterfaceStyle
             if self.urlBar?.inBrowsingMode == true {
-                self.urlBarContainer.backgroundColor = color ?? .foundation
+                self.urlBarContainer.backgroundColor = self.urlBarBackdropColor
             }
             self.setNeedsStatusBarAppearanceUpdate()
         }
@@ -817,6 +930,11 @@ final class BrowserViewController: UIViewController {
         } else {
             apply()
         }
+    }
+
+    /// The fill behind the URL bar while browsing. Liquid Glass floats over the page instead.
+    private var urlBarBackdropColor: UIColor {
+        Glass.isAvailable ? .clear : browserToolbar.chromeColor ?? .foundation
     }
 
     override var preferredStatusBarStyle: UIStatusBarStyle {
@@ -842,9 +960,8 @@ final class BrowserViewController: UIViewController {
 
             if let keyboardHeight = keyboardState?.intersectionHeightForView(view: self.view), keyboardHeight > 0 {
                 make.bottom.equalTo(self.view).offset(-keyboardHeight)
-            } else if !browserToolbar.isHidden && sideRailEdge == nil {
-                // is an iPhone
-                make.bottom.equalTo(self.browserToolbar.snp.top).priority(.low)
+            } else if urlBarAtBottom {
+                make.bottom.equalTo(self.urlBarContainer.snp.top).priority(.low)
                 make.bottom.lessThanOrEqualTo(self.view.safeAreaLayoutGuide.snp.bottom).priority(.required)
             } else {
                 // is an iPad
@@ -1070,6 +1187,7 @@ final class BrowserViewController: UIViewController {
             homeViewController.view.isHidden = true
             urlBar.inBrowsingMode = true
             updateChromeAppearance()
+            updateURLBarSideConstraints()
 
             if !showsToolsetInURLBar {
                 browserToolbar.animateHidden(false, duration: UIConstants.layout.toolbarFadeAnimationDuration)
@@ -1123,12 +1241,16 @@ final class BrowserViewController: UIViewController {
 
     private func applyLayout(_ layout: BrowserLayout, size: CGSize, coordinator: UIViewControllerTransitionCoordinator?) {
         let layoutModeChanged = layout.isRegular != isIPadRegularDimensions
+        let wasAtBottom = urlBarAtBottom
         showsToolsetInURLBar = layout.showsToolsetInURLBar
         isIPadRegularDimensions = layout.isRegular
         urlBar.isIPadRegularDimensions = isIPadRegularDimensions
         updateSideRail()
 
-        if urlBar.state == .default {
+        if urlBarAtBottom != wasAtBottom {
+            showToolbars()
+            rebuildURLBar()
+        } else if urlBar.state == .default {
             urlBar.snp.removeConstraints()
             addURLBarConstraints()
         } else {
@@ -1218,7 +1340,7 @@ final class BrowserViewController: UIViewController {
     }
 
     private func toggleURLBarBackground(isBright: Bool) {
-        urlBarContainer.backgroundColor = urlBar.inBrowsingMode ? browserToolbar.chromeColor ?? .foundation : .clear
+        urlBarContainer.backgroundColor = urlBar.inBrowsingMode ? urlBarBackdropColor : .clear
     }
 
     override var keyCommands: [UIKeyCommand]? {
@@ -1292,6 +1414,12 @@ final class BrowserViewController: UIViewController {
                 }
 
             var actionItems: [UIMenuElement] = [UIAction(findInPageItem)]
+            if browserToolbar.placement == .row && !showsToolsetInURLBar && urlBarViewModel.canGoForward {
+                let forward = UIAction(title: UIConstants.strings.browserForward, image: UIImage(systemName: "chevron.forward")) { [weak self] _ in
+                    self?.webViewController.goForward()
+                }
+                actionItems.insert(forward, at: 0)
+            }
             actionItems.append(
                 webViewController.requestMobileSite
                 ? UIAction(requestMobileItem)
@@ -1530,6 +1658,13 @@ extension BrowserViewController: URLBarDelegate {
     func urlBarDidDismiss(_ urlBar: URLBar) {
         guard !shortcutContextMenuIsOpenOnIpad() else { return }
         overlayView.dismiss()
+        updateURLBarSideConstraints()
+        UIView.animate(withDuration: UIConstants.layout.urlBarTransitionAnimationDuration, delay: 0, options: .allowUserInteraction) {
+            if urlBar.inBrowsingMode {
+                self.browserToolbar.alpha = 1
+            }
+            self.view.layoutIfNeeded()
+        }
 
         // FXIOS-8636 - #19159 - Integrate onProgress and onNavigationStateChange in Focus iOS
         toggleURLBarBackground(isBright: !webViewController.isLoading)
@@ -1548,8 +1683,12 @@ extension BrowserViewController: URLBarDelegate {
     func urlBarDidActivate(_ urlBar: URLBar) {
         shortcutsPresenter.shortcutsState = .activeURLBar
         homeViewController.updateUI(urlBarIsActive: true, isBrowsing: urlBar.inBrowsingMode)
+        updateURLBarSideConstraints()
         UIView.animate(withDuration: UIConstants.layout.urlBarTransitionAnimationDuration, animations: {
             self.urlBarContainer.alpha = 1
+            if self.urlBarAtBottom && self.sideRailEdge == nil {
+                self.browserToolbar.alpha = 0
+            }
             self.updateFindInPageVisibility(visible: false)
             self.view.layoutIfNeeded()
         })
@@ -1557,9 +1696,13 @@ extension BrowserViewController: URLBarDelegate {
 
     func urlBarDidDeactivate(_ urlBar: URLBar) {
         homeViewController.updateUI(urlBarIsActive: false)
+        updateURLBarSideConstraints()
         UIView.animate(withDuration: UIConstants.layout.urlBarTransitionAnimationDuration) {
             self.urlBarContainer.alpha = 0
-            self.view.setNeedsLayout()
+            if self.urlBar.inBrowsingMode {
+                self.browserToolbar.alpha = 1
+            }
+            self.view.layoutIfNeeded()
         }
     }
 
@@ -1933,7 +2076,7 @@ extension BrowserViewController: LegacyWebControllerDelegate {
             return
         }
 
-        let pageExtendsBeyondScrollView = scrollView.frame.height + toolbarCollapseDistance + UIConstants.layout.urlBarHeight < scrollView.contentSize.height
+        let pageExtendsBeyondScrollView = scrollView.frame.height + UIConstants.layout.urlBarHeight < scrollView.contentSize.height
         let toolbarsHiddenAtTopOfPage = scrollView.contentOffset.y <= 0 && scrollBarOffsetAlpha > 0
 
         guard isDragging, (dragDelta < 0 && pageExtendsBeyondScrollView) || toolbarsHiddenAtTopOfPage || scrollBarState == .transitioning else { return }
@@ -1958,10 +2101,12 @@ extension BrowserViewController: LegacyWebControllerDelegate {
             self.urlBar.collapsedState = .intermediate(expandAlpha: expandAlpha, collapseAlpha: collapseAlpha)
         }
 
-        self.urlBarTopConstraint.update(offset: -scrollBarOffsetAlpha * (UIConstants.layout.urlBarHeight - UIConstants.layout.collapsedUrlBarHeight))
-        self.toolbarBottomConstraint.update(offset: scrollBarOffsetAlpha * toolbarCollapseDistance)
+        self.urlBarTopConstraint.update(offset: scrollBarOffsetAlpha * urlBarCollapseOffset)
+        updateToolbarCollapse()
         updateViewConstraints()
-        scrollView.bounds.origin.y += (lastOffsetAlpha - scrollBarOffsetAlpha) * UIConstants.layout.urlBarHeight
+        if compensatesScrollForCollapse {
+            scrollView.bounds.origin.y += (lastOffsetAlpha - scrollBarOffsetAlpha) * UIConstants.layout.urlBarHeight
+        }
 
         lastScrollOffset = scrollView.contentOffset
     }
@@ -2037,9 +2182,11 @@ extension BrowserViewController: LegacyWebControllerDelegate {
             animations: {
                 self.urlBar.collapsedState = .extended
                 self.urlBarTopConstraint.update(offset: 0)
-                self.toolbarBottomConstraint.update(inset: 0)
-                scrollView.bounds.origin.y += self.scrollBarOffsetAlpha * UIConstants.layout.urlBarHeight
+                if self.compensatesScrollForCollapse {
+                    scrollView.bounds.origin.y += self.scrollBarOffsetAlpha * UIConstants.layout.urlBarHeight
+                }
                 self.scrollBarOffsetAlpha = 0
+                self.updateToolbarCollapse()
                 self.view.layoutIfNeeded()
             },
             completion: { _ in
@@ -2058,16 +2205,23 @@ extension BrowserViewController: LegacyWebControllerDelegate {
             options: .allowUserInteraction,
             animations: {
                 self.urlBar.collapsedState = .collapsed
-                self.urlBarTopConstraint.update(offset: -UIConstants.layout.urlBarHeight + UIConstants.layout.collapsedUrlBarHeight)
-                self.toolbarBottomConstraint.update(offset: self.toolbarCollapseDistance)
-                scrollView.bounds.origin.y += (self.scrollBarOffsetAlpha - 1) * UIConstants.layout.urlBarHeight
+                self.urlBarTopConstraint.update(offset: self.urlBarCollapseOffset)
+                if self.compensatesScrollForCollapse {
+                    scrollView.bounds.origin.y += (self.scrollBarOffsetAlpha - 1) * UIConstants.layout.urlBarHeight
+                }
                 self.scrollBarOffsetAlpha = 1
+                self.updateToolbarCollapse()
                 self.view.layoutIfNeeded()
             },
             completion: { _ in
                 self.scrollBarState = .collapsed
             }
         )
+    }
+
+    /// Shrinks the controls beside the URL bar away with it. Controls in a side rail stay.
+    private func updateToolbarCollapse() {
+        browserToolbar.collapseProgress = sideRailEdge == nil ? scrollBarOffsetAlpha : 0
     }
 
     private func snapToolbars(scrollView: UIScrollView) {
@@ -2086,7 +2240,9 @@ extension BrowserViewController: KeyboardHelperDelegate {
         keyboardState = state
         self.updateViewConstraints()
         UIView.animate(withDuration: state.animationDuration) {
-            self.homeViewBottomConstraint.update(offset: -state.intersectionHeightForView(view: self.view))
+            if !self.urlBarAtBottom {
+                self.homeViewBottomConstraint.update(offset: -state.intersectionHeightForView(view: self.view))
+            }
             self.view.layoutIfNeeded()
         }
     }

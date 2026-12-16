@@ -27,6 +27,20 @@ public enum Glass {
         (container as? UIVisualEffectView)?.contentView ?? container
     }
 
+    /// A view whose glass children blend into each other as they move close, on iOS 26 and later.
+    public static func makeContainer(spacing: CGFloat) -> UIView {
+        guard #available(iOS 26.0, *) else { return UIView() }
+        let effect = UIGlassContainerEffect()
+        effect.spacing = spacing
+        return UIVisualEffectView(effect: effect)
+    }
+
+    /// The SF Symbol `name` on iOS 26 and later, where controls use system symbols, or `fallback`.
+    public static func symbol(_ name: String, fallback: UIImage) -> UIImage {
+        guard #available(iOS 26.0, *), let image = UIImage(systemName: name) else { return fallback }
+        return image
+    }
+
     /// A non-interactive glass fill for the background of a control, or `nil` before iOS 26.
     public static func makeBackground() -> UIView? {
         guard #available(iOS 26.0, *) else { return nil }
@@ -39,11 +53,17 @@ public enum Glass {
 
 public extension UIButton {
     /// Gives the button a Liquid Glass background on iOS 26 and later, keeping its image and tint.
-    func applyGlassStyle() {
+    /// A `prominent` button is tinted with `tint` to mark the main action of its group.
+    func applyGlassStyle(prominent: Bool = false, tint: UIColor? = nil) {
         guard #available(iOS 26.0, *) else { return }
-        var configuration = UIButton.Configuration.glass()
+        var configuration: UIButton.Configuration = prominent ? .prominentGlass() : .glass()
         configuration.image = image(for: .normal)
-        configuration.baseForegroundColor = tintColor
+        if prominent {
+            tintColor = tint
+            configuration.baseForegroundColor = .white
+        } else {
+            configuration.baseForegroundColor = tintColor
+        }
         configuration.contentInsets = NSDirectionalEdgeInsets(top: 6, leading: 6, bottom: 6, trailing: 6)
         self.configuration = configuration
     }

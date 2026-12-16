@@ -138,6 +138,12 @@ final class URLBar: UIView {
         return button
     }()
 
+    /// One glass capsule behind the back and forward buttons, so they read as a group.
+    private lazy var navigationGlass: UIView? = Glass.makeBackground()
+
+    /// A glass capsule behind the domain shown while the bar is collapsed.
+    private lazy var collapsedGlass: UIView? = Glass.makeBackground()
+
     private lazy var backButton: UIButton = {
         let button = UIButton()
         button.translatesAutoresizingMaskIntoConstraints = false
@@ -239,20 +245,31 @@ final class URLBar: UIView {
     private let leftBarViewLayoutGuide = UILayoutGuide()
     private let rightBarViewLayoutGuide = UILayoutGuide()
     private var windowControlAdjustedLayoutGuide: UILayoutGuide {
-        if #available(iOS 26.0, *) {
+        if isAtBottom {
+            return safeAreaLayoutGuide
+        } else if #available(iOS 26.0, *) {
             return layoutGuide(for: .margins(cornerAdaptation: .horizontal))
         } else {
             return safeAreaLayoutGuide
         }
     }
     private var windowControlAdjustedLayoutInset: CGFloat {
-        if #available(iOS 26.0, *) {
+        if isAtBottom {
+            return 0
+        } else if #available(iOS 26.0, *) {
             return 0
         } else {
             return UIConstants.layout.urlBarMargin
         }
     }
     var draggableUrlTextView: UIView { return urlTextField }
+
+    private var pillHeight: CGFloat {
+        isAtBottom ? BrowserToolbar.controlSize : UIConstants.layout.urlBarBorderHeight
+    }
+    private var pillMargin: CGFloat {
+        isAtBottom ? 4 : UIConstants.layout.urlBarMargin
+    }
 
     var centerURLBar = false {
         didSet {
@@ -313,8 +330,13 @@ final class URLBar: UIView {
         return true
     }
 
-    init(viewModel: URLBarViewModel) {
+    /// Whether the bar sits at the bottom of the screen, as one floating glass capsule beside the
+    /// browser toolbar's controls.
+    let isAtBottom: Bool
+
+    init(viewModel: URLBarViewModel, isAtBottom: Bool = false) {
         self.viewModel = viewModel
+        self.isAtBottom = isAtBottom
         super.init(frame: CGRect.zero)
         isIPadRegularDimensions = traitCollection.horizontalSizeClass == .regular && traitCollection.verticalSizeClass == .regular
 
@@ -348,9 +370,24 @@ final class URLBar: UIView {
     }
 
     private func setupViewHierarchy() {
-        [backButton, forwardButton, deleteButton, contextMenuButton].forEach { $0.applyGlassStyle() }
+        backButton.setImage(Glass.symbol("chevron.backward", fallback: .backActive), for: .normal)
+        forwardButton.setImage(Glass.symbol("chevron.forward", fallback: .forwardActive), for: .normal)
+        deleteButton.setImage(Glass.symbol("trash", fallback: .delete), for: .normal)
+        contextMenuButton.setImage(Glass.symbol("ellipsis", fallback: .hamburgerMenu), for: .normal)
+        [backButton, forwardButton].forEach { $0.tintColor = .primaryText }
+        contextMenuButton.applyGlassStyle()
+        deleteButton.applyGlassStyle(prominent: true, tint: .accent)
+        if let navigationGlass {
+            addSubview(navigationGlass)
+        }
         addSubview(backButton)
         addSubview(forwardButton)
+        navigationGlass?.snp.makeConstraints { make in
+            make.leading.equalTo(backButton)
+            make.trailing.equalTo(forwardButton)
+            make.centerY.equalTo(backButton)
+            make.height.equalTo(UIConstants.layout.urlBarButtonTargetSize)
+        }
         addSubview(deleteButton)
         addSubview(contextMenuButton)
         urlBarBackgroundView.addSubview(textAndLockContainer)
@@ -443,10 +480,10 @@ final class URLBar: UIView {
 
     private func addUrlBarBorderViewConstraints() {
         urlBarBorderView.snp.makeConstraints { make in
-            make.height.equalTo(UIConstants.layout.urlBarBorderHeight).priority(.medium)
-            make.top.bottom.equalToSuperview().inset(UIConstants.layout.urlBarMargin)
+            make.height.equalTo(pillHeight).priority(.medium)
+            make.top.bottom.equalToSuperview().inset(pillMargin)
 
-            compressedBarConstraints.append(make.height.equalTo(UIConstants.layout.urlBarBorderHeight).constraint)
+            compressedBarConstraints.append(make.height.equalTo(pillHeight).constraint)
             if inBrowsingMode {
                 compressedBarConstraints.append(
                     make.trailing.equalTo(windowControlAdjustedLayoutGuide.snp.trailing)
@@ -522,13 +559,23 @@ final class URLBar: UIView {
 
     private func addTruncatedUrlTextConstraints() {
         truncatedUrlText.snp.makeConstraints { make in
-            make.centerY.equalTo(self).offset(8)
+            make.centerY.equalTo(self).offset(isAtBottom || Glass.isAvailable ? 0 : 8)
             make.leading.trailing.equalToSuperview()
             make.bottom.equalToSuperview().offset(UIConstants.layout.truncatedUrlTextOffset)
         }
     }
 
     private func addCollapsedUrlAndLockWrapperConstraints() {
+        if let collapsedGlass {
+            collapsedGlass.alpha = 0
+            insertSubview(collapsedGlass, belowSubview: collapsedUrlAndLockWrapper)
+            collapsedGlass.snp.makeConstraints { make in
+                make.centerX.equalTo(truncatedUrlText)
+                make.centerY.equalTo(truncatedUrlText).offset(4)
+                make.width.equalTo(truncatedUrlText).offset(28)
+                make.height.equalTo(UIConstants.layout.collapsedUrlBarHeight + 12)
+            }
+        }
         collapsedUrlAndLockWrapper.snp.makeConstraints { make in
             make.centerX.equalTo(self)
             make.top.bottom.equalTo(truncatedUrlText)
@@ -963,10 +1010,10 @@ final class URLBar: UIView {
 
     func updateURLBorderConstraints() {
         self.urlBarBorderView.snp.remakeConstraints { make in
-            make.height.equalTo(UIConstants.layout.urlBarBorderHeight).priority(.medium)
-            make.top.bottom.equalToSuperview().inset(UIConstants.layout.urlBarMargin)
+            make.height.equalTo(pillHeight).priority(.medium)
+            make.top.bottom.equalToSuperview().inset(pillMargin)
 
-            compressedBarConstraints.append(make.height.equalTo(UIConstants.layout.urlBarBorderHeight).constraint)
+            compressedBarConstraints.append(make.height.equalTo(pillHeight).constraint)
             if inBrowsingMode {
                 compressedBarConstraints.append(
                     make.trailing.equalTo(windowControlAdjustedLayoutGuide.snp.trailing)
@@ -1067,6 +1114,7 @@ final class URLBar: UIView {
 
         backButton.animateHidden(isHidden, duration: UIConstants.layout.urlBarTransitionAnimationDuration)
         forwardButton.animateHidden(isHidden, duration: UIConstants.layout.urlBarTransitionAnimationDuration)
+        navigationGlass?.animateHidden(isHidden, duration: UIConstants.layout.urlBarTransitionAnimationDuration)
         deleteButton.animateHidden(isHidden, duration: UIConstants.layout.urlBarTransitionAnimationDuration)
         contextMenuButton.animateHidden(!inBrowsingMode ? false : (isIPadRegularDimensions ? false : isHidden), duration: UIConstants.layout.urlBarTransitionAnimationDuration)
     }
@@ -1110,7 +1158,12 @@ final class URLBar: UIView {
         let fullUrl = components?.url?.absoluteString ?? ""
         let truncatedURL = formatAndTruncateURLTextField(urlString: fullUrl)
         urlTextField.attributedText = truncatedURL
-        truncatedUrlText.attributedText = truncatedURL
+        truncatedUrlText.attributedText = truncatedURL.map {
+            let text = NSMutableAttributedString(attributedString: $0)
+            let range = NSRange(location: 0, length: text.length)
+            text.addAttributes([.foregroundColor: UIColor.primaryText, .font: UIFont.footnote12Semibold], range: range)
+            return text
+        }
     }
     
     private func formatAndTruncateURLTextField(urlString: String) -> NSAttributedString? {
@@ -1174,6 +1227,8 @@ final class URLBar: UIView {
         collapsedUrlAndLockWrapper.alpha = collapseAlpha
         backButton.alpha = shouldShowToolset ? expandAlpha : 0
         forwardButton.alpha = shouldShowToolset ? expandAlpha : 0
+        navigationGlass?.alpha = shouldShowToolset ? expandAlpha : 0
+        collapsedGlass?.alpha = collapseAlpha
         deleteButton.alpha = shouldShowToolset ? expandAlpha : 0
         contextMenuButton.alpha = expandAlpha
 

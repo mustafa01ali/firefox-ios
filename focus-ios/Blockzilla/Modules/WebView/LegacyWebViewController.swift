@@ -92,6 +92,31 @@ final class LegacyWebViewController: UIViewController, LegacyWebController {
     var printFormatter: UIPrintFormatter { return browserView.viewPrintFormatter() }
     var scrollView: UIScrollView { return browserView.scrollView }
 
+    /// The parts of the web view that the browser's controls cover, which pages lay out around.
+    var obscuredInsets: UIEdgeInsets = .zero {
+        didSet { applyObscuredInsets() }
+    }
+
+    private func applyObscuredInsets() {
+        guard #available(iOS 26.0, *), browserView.obscuredContentInsets != obscuredInsets else { return }
+        let oldTop = browserView.obscuredContentInsets.top
+        let scrollView = browserView.scrollView
+        let wasAtTop = scrollView.contentOffset.y <= -oldTop + 1
+        browserView.obscuredContentInsets = obscuredInsets
+        // WebKit keeps the page where it was when the controls move, as when the iPhone Duo
+        // folds, so bring a page that was at the top back into view below them.
+        if wasAtTop && oldTop != obscuredInsets.top {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { [weak self] in
+                guard let self, scrollView === self.browserView.scrollView, !scrollView.isDragging else { return }
+                scrollView.setContentOffset(CGPoint(x: scrollView.contentOffset.x, y: -self.obscuredInsets.top), animated: false)
+            }
+        }
+        for effect in [browserView.scrollView.topEdgeEffect, browserView.scrollView.bottomEdgeEffect] {
+            effect.isHidden = false
+            effect.style = .soft
+        }
+    }
+
     var adsTelemetryHelper = AdsTelemetryHelper()
     var searchInContentTelemetry: SearchInContentTelemetry?
 
@@ -176,6 +201,7 @@ final class LegacyWebViewController: UIViewController, LegacyWebController {
         browserView.allowsBackForwardNavigationGestures = true
         browserView.allowsLinkPreview = true
         browserView.scrollView.clipsToBounds = false
+        applyObscuredInsets()
         browserView.scrollView.delegate = self
         browserView.navigationDelegate = self
         browserView.uiDelegate = self
@@ -223,6 +249,7 @@ final class LegacyWebViewController: UIViewController, LegacyWebController {
     private func configureRefreshControl() {
         scrollView.refreshControl = UIRefreshControl()
         scrollView.refreshControl?.addTarget(self, action: #selector(reloadPage), for: .valueChanged)
+        scrollView.refreshControl?.tintColor = .clear
     }
 
     @objc
@@ -378,6 +405,13 @@ final class LegacyWebViewController: UIViewController, LegacyWebController {
 
 extension LegacyWebViewController: UIScrollViewDelegate {
     func scrollViewDidScroll(_ scrollView: UIScrollView) {
+        // The page runs under the glass controls, so keep the refresh spinner out of sight there
+        // until the page is pulled down.
+        if let refreshControl = scrollView.refreshControl, !refreshControl.isRefreshing {
+            let restingOffset = -(scrollView.adjustedContentInset.top + obscuredInsets.top)
+            let isPulled = scrollView.contentOffset.y < restingOffset - 1
+            refreshControl.tintColor = isPulled ? .secondaryLabel : .clear
+        }
         delegate?.webController(self, scrollViewDidScroll: scrollView)
     }
 
