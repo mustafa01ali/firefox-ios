@@ -3,6 +3,7 @@
  * file, You can obtain one at http://mozilla.org/MPL/2.0/. */
 
 import UIKit
+import UIHelpers
 import Intents
 import IntentsUI
 
@@ -122,7 +123,7 @@ final class SiriFavoriteViewController: UIViewController {
         title = UIConstants.strings.favoriteUrlTitle
         navigationController?.navigationBar.tintColor = .accent
         navigationController?.navigationBar.titleTextAttributes = [NSAttributedString.Key.foregroundColor: UIColor.defaultFont]
-        navigationController?.navigationBar.isTranslucent = false
+        navigationController?.navigationBar.isTranslucent = Glass.isAvailable
         view.backgroundColor = .systemGroupedBackground
 
         view.addSubview(inputLabel)

@@ -12,6 +12,25 @@ public protocol TooltipViewDelegate: AnyObject {
 final class TooltipView: UIView {
     weak var delegate: TooltipViewDelegate?
 
+    /// Popovers already have a glass background, so they turn this off.
+    var drawsGlassBackground = true {
+        didSet { glassView?.isHidden = !drawsGlassBackground }
+    }
+
+    private static var usesGlass: Bool {
+        if #available(iOS 26, *) { return true } else { return false }
+    }
+
+    private lazy var glassView: UIVisualEffectView? = {
+        guard #available(iOS 26, *) else { return nil }
+        let view = UIVisualEffectView(effect: UIGlassEffect())
+        view.translatesAutoresizingMaskIntoConstraints = false
+        view.cornerConfiguration = .uniformCorners(radius: .fixed(Double(CGFloat.glassCornerRadius)))
+        return view
+    }()
+
+    private static var textColor: UIColor { usesGlass ? .label : .defaultFont }
+
     private lazy var gradient: CAGradientLayer = {
         let gradientLayer = CAGradientLayer()
         gradientLayer.frame = bounds
@@ -45,7 +64,7 @@ final class TooltipView: UIView {
         let label = UILabel()
         label.translatesAutoresizingMaskIntoConstraints = false
         label.font = .body16Bold
-        label.textColor = .defaultFont
+        label.textColor = Self.textColor
         label.numberOfLines = 0
         return label
     }()
@@ -54,7 +73,7 @@ final class TooltipView: UIView {
         let label = UILabel()
         label.translatesAutoresizingMaskIntoConstraints = false
         label.font = .body16
-        label.textColor = .defaultFont
+        label.textColor = Self.textColor
         label.numberOfLines = 0
         return label
     }()
@@ -66,7 +85,12 @@ final class TooltipView: UIView {
             button.widthAnchor.constraint(equalToConstant: CGFloat.dismissButtonSize),
             button.heightAnchor.constraint(equalToConstant: CGFloat.dismissButtonSize)
         ])
-        button.setImage(.iconClose, for: .normal)
+        if Self.usesGlass {
+            button.setImage(.iconClose.withRenderingMode(.alwaysTemplate), for: .normal)
+            button.tintColor = .label
+        } else {
+            button.setImage(.iconClose, for: .normal)
+        }
         button.addTarget(self, action: #selector(didTapTooltipDismissButton), for: .primaryActionTriggered)
         return button
     }()
@@ -83,6 +107,7 @@ final class TooltipView: UIView {
 
     override func draw(_ rect: CGRect) {
         super.draw(rect)
+        guard !Self.usesGlass else { return }
         layer.insertSublayer(gradient, at: 0)
     }
 
@@ -92,6 +117,15 @@ final class TooltipView: UIView {
     }
 
     private func setupLayout() {
+        if let glassView {
+            addSubview(glassView)
+            NSLayoutConstraint.activate([
+                glassView.topAnchor.constraint(equalTo: topAnchor),
+                glassView.bottomAnchor.constraint(equalTo: bottomAnchor),
+                glassView.leadingAnchor.constraint(equalTo: leadingAnchor),
+                glassView.trailingAnchor.constraint(equalTo: trailingAnchor)
+            ])
+        }
         addSubview(mainStackView)
         translatesAutoresizingMaskIntoConstraints = false
         NSLayoutConstraint.activate([
@@ -124,6 +158,7 @@ fileprivate extension CGFloat {
     static let space: CGFloat = 12
     static let margin: CGFloat = 16
     static let cornerRadius: CGFloat = 12
+    static let glassCornerRadius: CGFloat = 24
     static let dismissButtonSize: CGFloat = 24
 }
 

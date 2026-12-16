@@ -52,6 +52,23 @@ to 382 × 592 pt. `outer-screen-side-rail.png` compares the two.
   `reservedRegions(kind: .occlusion)` reports.
 - The rail stays put while the URL bar collapses on scroll, because it takes no page height.
 
+## Outer screen: chrome in the page's colour
+
+The rail and the URL bar strip used to be Focus's lavender toolbar colour, which made a coloured
+frame around the page on the outer screen. They now take the page's background colour
+(`WKWebView.underPageBackgroundColor`, observed with KVO). The rail runs the full height of the
+camera column, so the column, the URL bar strip and the page read as one surface, the way Safari
+tints its bars. `outer-screen-page-colors.png` shows cream, near-black, blue and white pages,
+going back to a page, and the home screen after erasing.
+
+- Icons, the URL field and the status bar switch between light and dark to stay legible:
+  `UIColor.prefersDarkContent(for:)` (in `UIHelpers`, unit-tested) compares the colour's WCAG
+  relative luminance with 0.179, where black and white text contrast equally. Dark pages use
+  Focus's own dark-mode URL field.
+- Colour changes animate. Erasing returns to the normal home screen, and the inner screen, other
+  iPhones and iPads keep the usual toolbar colours: the page colour applies only to a side rail
+  while browsing.
+
 ## Testing folds
 
 Xcode 27.3 can fold the simulator from a UI test: `XCUIDevice.shared.hinge?.angle` (0 closed,
@@ -59,3 +76,39 @@ Xcode 27.3 can fold the simulator from a UI test: `XCUIDevice.shared.hinge?.angl
 runtime, setting or reading the angle is "unsupported on this device". `fold-postures.png` shows
 both screens folded and unfolded with the app open. Folding while browsing moves Focus between
 the rail on the outer screen and the toolset in the URL bar on the inner screen, and back.
+
+## Everywhere: page colour and Liquid Glass
+
+The page colour now applies to all browser chrome while browsing, on every device: the URL bar
+strip, the status bar area, the bottom toolbar, and a backdrop that fills any column beside the
+content, such as the camera column of the Duo's inner screen. On iOS 26 and later the controls are
+Liquid Glass: the toolbar buttons sit in one interactive glass capsule (floating at the bottom on
+iPhone, upright in the rail on the Duo's outer screen), the URL field is a glass capsule, and the
+URL bar's buttons use the `.glass()` button style. Earlier systems keep the previous look.
+`glass-everywhere.png` shows the Duo closed and open, an iPhone 18 Pro and an iPad mini.
+
+## Redesign: the page under floating glass
+
+The browser now follows Safari's Liquid Glass layout. On iOS 26 and later:
+
+- **One bar at the bottom on phones.** On iPhone in portrait and on the Duo's outer screen, the
+  URL field is a floating glass capsule at the bottom, within reach of the thumb. It rides on the
+  keyboard while typing. Back sits to its left; the menu (`…`) and Erase sit to its right.
+  Erase is the one prominent, tinted button. Wide layouts (Duo open, iPad, iPhone in landscape)
+  keep the bar at the top, with back and forward grouped in one capsule.
+- **The page fills the screen.** The web view runs under the status bar and the controls, which
+  tell WebKit what they cover through `WKWebView.obscuredContentInsets`. A soft scroll edge
+  effect fades the page where it meets the controls.
+- **Only controls that work are shown.** Back appears once there is somewhere to go back to. On
+  the phone row, forward is in the menu and the edge swipe, as in Safari. The Duo's camera column
+  has room for both, so the rail shows back and forward at the top and the menu and Erase at the
+  bottom.
+- **Shrink, don't hide.** Scrolling down shrinks the bar to a small glass capsule with the domain,
+  and the controls beside it fade away. Scrolling back up brings them back.
+- **System symbols.** `chevron.backward`, `chevron.forward`, `trash` and `ellipsis` replace the
+  custom icons.
+
+Folding mid-page moves the bar between the bottom and the top and keeps the top of the page clear
+of it. The home screen now decides whether to show the logo from its window's shape rather than
+the device orientation, which was wrong after folding. `redesign-iphone.png`,
+`redesign-outer.png`, `redesign-wide.png` and `redesign-ipad.png` show each layout.

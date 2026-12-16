@@ -93,7 +93,8 @@ final class ThemeViewController: UIViewController {
             let themeCell = ThemeTableViewAccessoryCell(style: .value1, reuseIdentifier: "themeCell")
             themeCell.labelText = indexPath.row == 0 ? UIConstants.strings.light : UIConstants.strings.dark
             themeCell.accessibilityIdentifier = "themeViewController.themeCell"
-            let checkmarkImageView = UIImageView(image: UIImage(named: "custom_checkmark"))
+            let checkmarkImageView = UIImageView(image: Glass.symbol("checkmark", fallback: UIImage(named: "custom_checkmark") ?? UIImage()))
+            checkmarkImageView.tintColor = .accent
             if themeManager.selectedTheme == .light {
                 themeCell.accessoryView = indexPath.row == 0 ? checkmarkImageView : .none
             } else if themeManager.selectedTheme == .dark {
