@@ -43,6 +43,7 @@ protocol LegacyWebControllerDelegate: AnyObject {
     func webControllerShouldScrollToTop(_ controller: LegacyWebController) -> Bool
     func webController(_ controller: LegacyWebController, didUpdateTrackingProtectionStatus trackingStatus: TrackingProtectionStatus, oldTrackingProtectionStatus: TrackingProtectionStatus)
     func webController(_ controller: LegacyWebController, didUpdateFindInPageResults currentResult: Int?, totalResults: Int?)
+    func webController(_ controller: LegacyWebController, didUpdatePageBackgroundColor color: UIColor?)
 }
 
 final class LegacyWebViewController: UIViewController, LegacyWebController {
@@ -70,6 +71,7 @@ final class LegacyWebViewController: UIViewController, LegacyWebController {
     }
 
     private var progressObserver: NSKeyValueObservation?
+    private var pageBackgroundObserver: NSKeyValueObservation?
     private var currentBackForwardItem: WKBackForwardListItem?
     private let trackingProtectionManager: TrackingProtectionManager
     private var cancellable: AnyCancellable?
@@ -180,6 +182,10 @@ final class LegacyWebViewController: UIViewController, LegacyWebController {
 
         progressObserver = browserView.observe(\WKWebView.estimatedProgress) { (webView, value) in
             self.delegate?.webController(self, didUpdateEstimatedProgress: webView.estimatedProgress)
+        }
+        pageBackgroundObserver = browserView.observe(\WKWebView.underPageBackgroundColor, options: [.initial, .new]) { [weak self] webView, _ in
+            guard let self else { return }
+            self.delegate?.webController(self, didUpdatePageBackgroundColor: webView.underPageBackgroundColor)
         }
 
         if case .on = trackingProtectionManager.trackingProtectionStatus {

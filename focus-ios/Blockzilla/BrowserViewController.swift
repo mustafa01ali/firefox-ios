@@ -91,8 +91,11 @@ final class BrowserViewController: UIViewController {
             guard sideRailEdge != oldValue, isViewLoaded else { return }
             addBrowserToolbarConstraints()
             updateBrowserBottomConstraint()
+            updateRailAppearance()
         }
     }
+
+    private var pageBackgroundColor: UIColor?
 
     private var toolbarCollapseDistance: CGFloat {
         sideRailEdge == nil ? UIConstants.layout.browserToolbarHeight + view.safeAreaInsets.bottom : 0
@@ -765,11 +768,11 @@ final class BrowserViewController: UIViewController {
         browserToolbar.snp.remakeConstraints { make in
             switch sideRailEdge {
             case .some(.right):
-                make.top.equalTo(urlBarContainer.snp.bottom)
+                make.top.equalTo(mainContainerView)
                 make.leading.equalTo(mainContainerView.safeAreaLayoutGuide.snp.trailing)
                 make.trailing.equalTo(mainContainerView)
             case .some:
-                make.top.equalTo(urlBarContainer.snp.bottom)
+                make.top.equalTo(mainContainerView)
                 make.leading.equalTo(mainContainerView)
                 make.trailing.equalTo(mainContainerView.safeAreaLayoutGuide.snp.leading)
             case .none:
@@ -786,6 +789,32 @@ final class BrowserViewController: UIViewController {
         } else {
             browserBottomConstraint.activate()
         }
+    }
+
+    /// Colors the side rail like the page beside it, so the camera column reads as part of the page,
+    /// and keeps the status bar in that column legible.
+    private func updateRailAppearance(animated: Bool = false) {
+        let color = sideRailEdge != nil && urlBar?.inBrowsingMode == true ? pageBackgroundColor : nil
+        guard color != browserToolbar.railBackgroundColor else { return }
+        let apply = {
+            self.browserToolbar.railBackgroundColor = color
+            self.urlBarContainer.overrideUserInterfaceStyle = self.browserToolbar.overrideUserInterfaceStyle
+            self.urlBar?.overrideUserInterfaceStyle = self.browserToolbar.overrideUserInterfaceStyle
+            if self.urlBar?.inBrowsingMode == true {
+                self.urlBarContainer.backgroundColor = color ?? .foundation
+            }
+            self.setNeedsStatusBarAppearanceUpdate()
+        }
+        if animated {
+            UIView.animate(withDuration: UIConstants.layout.toolbarFadeAnimationDuration, delay: 0, options: .allowUserInteraction, animations: apply)
+        } else {
+            apply()
+        }
+    }
+
+    override var preferredStatusBarStyle: UIStatusBarStyle {
+        guard let color = browserToolbar.railBackgroundColor else { return super.preferredStatusBarStyle }
+        return color.prefersDarkContent() ? .darkContent : .lightContent
     }
 
     private func updateSideRail() {
@@ -926,6 +955,7 @@ final class BrowserViewController: UIViewController {
         homeViewController.refreshTipsDisplay()
         homeViewController.view.isHidden = false
         createURLBar()
+        updateRailAppearance()
         updateLockIcon(trackingProtectionStatus: trackingProtectionManager.trackingProtectionStatus)
         shortcutsPresenter.shortcutsState = .onHomeView
 
@@ -1032,6 +1062,7 @@ final class BrowserViewController: UIViewController {
             legacyWebViewContainer.isHidden = false
             homeViewController.view.isHidden = true
             urlBar.inBrowsingMode = true
+            updateRailAppearance()
 
             if !showsToolsetInURLBar {
                 browserToolbar.animateHidden(false, duration: UIConstants.layout.toolbarFadeAnimationDuration)
@@ -1180,7 +1211,7 @@ final class BrowserViewController: UIViewController {
     }
 
     private func toggleURLBarBackground(isBright: Bool) {
-        urlBarContainer.backgroundColor = urlBar.inBrowsingMode ? .foundation : .clear
+        urlBarContainer.backgroundColor = urlBar.inBrowsingMode ? browserToolbar.railBackgroundColor ?? .foundation : .clear
     }
 
     override var keyCommands: [UIKeyCommand]? {
@@ -1770,6 +1801,11 @@ extension BrowserViewController: SearchSuggestionsPromptViewDelegate {
 }
 
 extension BrowserViewController: LegacyWebControllerDelegate {
+    func webController(_ controller: LegacyWebController, didUpdatePageBackgroundColor color: UIColor?) {
+        pageBackgroundColor = color
+        updateRailAppearance(animated: true)
+    }
+
     func webControllerDidStartProvisionalNavigation(_ controller: LegacyWebController) {
         urlBar.dismiss()
         updateFindInPageVisibility(visible: false)

@@ -52,6 +52,23 @@ to 382 × 592 pt. `outer-screen-side-rail.png` compares the two.
   `reservedRegions(kind: .occlusion)` reports.
 - The rail stays put while the URL bar collapses on scroll, because it takes no page height.
 
+## Outer screen: chrome in the page's colour
+
+The rail and the URL bar strip used to be Focus's lavender toolbar colour, which made a coloured
+frame around the page on the outer screen. They now take the page's background colour
+(`WKWebView.underPageBackgroundColor`, observed with KVO). The rail runs the full height of the
+camera column, so the column, the URL bar strip and the page read as one surface, the way Safari
+tints its bars. `outer-screen-page-colors.png` shows cream, near-black, blue and white pages,
+going back to a page, and the home screen after erasing.
+
+- Icons, the URL field and the status bar switch between light and dark to stay legible:
+  `UIColor.prefersDarkContent(for:)` (in `UIHelpers`, unit-tested) compares the colour's WCAG
+  relative luminance with 0.179, where black and white text contrast equally. Dark pages use
+  Focus's own dark-mode URL field.
+- Colour changes animate. Erasing returns to the normal home screen, and the inner screen, other
+  iPhones and iPads keep the usual toolbar colours: the page colour applies only to a side rail
+  while browsing.
+
 ## Testing folds
 
 Xcode 27.3 can fold the simulator from a UI test: `XCUIDevice.shared.hinge?.angle` (0 closed,

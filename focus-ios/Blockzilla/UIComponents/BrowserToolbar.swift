@@ -5,12 +5,14 @@
 import UIKit
 import Combine
 import UIComponents
+import UIHelpers
 
 public final class BrowserToolbar: UIView {
     private let backgroundLoading = GradientBackgroundView()
     private let backgroundDark = UIView()
     private let backgroundBright = UIView()
     private let stackView = UIStackView()
+    private let backgroundView = UIView()
 
     private lazy var backButton: UIButton = {
         let backButton = UIButton()
@@ -68,7 +70,14 @@ public final class BrowserToolbar: UIView {
             NSLayoutConstraint.deactivate(railConstraints + horizontalConstraints)
             railConstraints = railEdge.map(makeRailConstraints) ?? []
             NSLayoutConstraint.activate(railEdge == nil ? horizontalConstraints : railConstraints)
+            updateRailAppearance()
         }
+    }
+
+    /// The color of the rail, such as the background of the page beside it, with icons that contrast
+    /// with it. `nil`, and any horizontal toolbar, keep the toolbar's own colors.
+    public var railBackgroundColor: UIColor? {
+        didSet { updateRailAppearance() }
     }
 
     private var horizontalConstraints: [NSLayoutConstraint] = []
@@ -86,10 +95,9 @@ public final class BrowserToolbar: UIView {
         bindButtonActions()
         bindViewModelEvents()
 
-        let background = UIView()
-        background.backgroundColor = .foundation
-        background.translatesAutoresizingMaskIntoConstraints = false
-        addSubview(background)
+        backgroundView.backgroundColor = .foundation
+        backgroundView.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(backgroundView)
 
         stackView.distribution = .fillEqually
 
@@ -101,10 +109,10 @@ public final class BrowserToolbar: UIView {
         addSubview(stackView)
 
         NSLayoutConstraint.activate([
-            background.topAnchor.constraint(equalTo: topAnchor),
-            background.leadingAnchor.constraint(equalTo: leadingAnchor),
-            background.trailingAnchor.constraint(equalTo: trailingAnchor),
-            background.bottomAnchor.constraint(equalTo: bottomAnchor)
+            backgroundView.topAnchor.constraint(equalTo: topAnchor),
+            backgroundView.leadingAnchor.constraint(equalTo: leadingAnchor),
+            backgroundView.trailingAnchor.constraint(equalTo: trailingAnchor),
+            backgroundView.bottomAnchor.constraint(equalTo: bottomAnchor)
         ])
 
         horizontalConstraints = [
@@ -115,6 +123,12 @@ public final class BrowserToolbar: UIView {
             stackView.heightAnchor.constraint(equalToConstant: UIConstants.layout.browserToolbarHeight)
         ]
         NSLayoutConstraint.activate(horizontalConstraints)
+    }
+
+    private func updateRailAppearance() {
+        let color = railEdge == nil ? nil : railBackgroundColor
+        backgroundView.backgroundColor = color ?? .foundation
+        overrideUserInterfaceStyle = color.map { $0.prefersDarkContent() ? .light : .dark } ?? .unspecified
     }
 
     /// Pins the buttons to the bottom of the system's bar region on `edge`, which keeps them clear
