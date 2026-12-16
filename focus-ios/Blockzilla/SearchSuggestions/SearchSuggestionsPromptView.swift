@@ -4,6 +4,7 @@
 
 import UIKit
 import Glean
+import UIHelpers
 
 protocol SearchSuggestionsPromptViewDelegate: AnyObject {
     func searchSuggestionsPromptView(_ searchSuggestionsPromptView: SearchSuggestionsPromptView, didEnable: Bool)
@@ -133,7 +134,9 @@ final class SearchSuggestionsPromptView: UIView {
         bottomPromptContainerConstraint.isActive = true
 
         if isIpadView {
-            if let windowHeight = window?.bounds.height {
+            // On the glass card the prompt is as tall as its text; a fixed share of the window
+            // clipped it in short windows such as the unfolded iPhone Duo.
+            if let windowHeight = window?.bounds.height, !Glass.isAvailable {
                 promptContainer.removeConstraint(heightPromptContainerConstraint)
                 heightPromptContainerConstraint = promptContainer.heightAnchor.constraint(equalToConstant: windowHeight * UIConstants.layout.suggestionViewHeightMultiplier)
                 heightPromptContainerConstraint.isActive = true
@@ -149,6 +152,15 @@ final class SearchSuggestionsPromptView: UIView {
     }
 
     private func updateUI() {
+        if Glass.isAvailable {
+            // The overlay's glass card is behind the prompt; the answers are glass buttons.
+            promptContainer.backgroundColor = .clear
+            promptContainer.layer.cornerRadius = 0
+            styleAsGlass(disableButton, prominent: false)
+            styleAsGlass(enableButton, prominent: true)
+            setNeedsUpdateConstraints()
+            return
+        }
         promptContainer.backgroundColor = isIpadView ? .secondarySystemBackground.withAlphaComponent(0.95) : .foundation
         if isIpadView {
             promptContainer.layer.cornerRadius = UIConstants.layout.suggestionViewCornerRadius
@@ -158,6 +170,29 @@ final class SearchSuggestionsPromptView: UIView {
             promptContainer.layer.cornerRadius = 0
         }
         setNeedsUpdateConstraints()
+    }
+
+    private func styleAsGlass(_ button: UIButton, prominent: Bool) {
+        guard #available(iOS 26.0, *) else { return }
+        var configuration: UIButton.Configuration = prominent ? .prominentGlass() : .glass()
+        configuration.attributedTitle = AttributedString(
+            button.title(for: .normal) ?? "",
+            attributes: AttributeContainer([.foregroundColor: prominent ? UIColor.white : UIColor.primaryText,
+                                            .font: UIFont.body17Medium])
+        )
+        let foreground: UIColor = prominent ? .white : .primaryText
+        configuration.titleTextAttributesTransformer = UIConfigurationTextAttributesTransformer { attributes in
+            var attributes = attributes
+            attributes.font = .body17Medium
+            attributes.foregroundColor = foreground
+            return attributes
+        }
+        configuration.baseForegroundColor = foreground
+        if prominent {
+            button.tintColor = Glass.prominentFill(for: .accent)
+        }
+        button.backgroundColor = .clear
+        button.configuration = configuration
     }
 
     @objc

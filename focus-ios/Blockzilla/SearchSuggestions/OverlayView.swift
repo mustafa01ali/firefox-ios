@@ -43,6 +43,26 @@ final class OverlayView: UIView {
     private let maxNumOfSuggestions = UIDevice.current.isSmallDevice() ? UIConstants.layout.smallDeviceMaxNumSuggestions : UIConstants.layout.largeDeviceMaxNumSuggestions
     public var currentURL = ""
 
+    /// With Liquid Glass the suggestions sit on one floating glass card, on every device.
+    private var usesCard: Bool { Glass.isAvailable || isIpadView }
+    private let cardMargin: CGFloat = 12
+    private lazy var cardBackground: UIView = {
+        let view: UIView
+        if #available(iOS 26.0, *) {
+            let glass = UIVisualEffectView(effect: UIGlassEffect(style: .regular))
+            glass.cornerConfiguration = .uniformCorners(radius: .fixed(Double(Self.cardCornerRadius)))
+            view = glass
+        } else {
+            view = UIView()
+            view.backgroundColor = .secondarySystemBackground.withAlphaComponent(0.95)
+            view.layer.cornerRadius = Self.cardCornerRadius
+        }
+        view.isUserInteractionEnabled = false
+        view.isHidden = true
+        return view
+    }()
+    private static let cardCornerRadius: CGFloat = 24
+
     var isIpadView = false {
         didSet {
             searchSuggestionsPrompt.isIpadView = isIpadView
@@ -61,12 +81,13 @@ final class OverlayView: UIView {
         super.init(frame: CGRect.zero)
         KeyboardHelper.defaultHelper.addDelegate(delegate: self)
 
+        addSubview(cardBackground)
         searchSuggestionsPrompt.clipsToBounds = true
         searchSuggestionsPrompt.accessibilityIdentifier = "SearchSuggestionsPromptView"
         addSubview(searchSuggestionsPrompt)
 
         searchSuggestionsPrompt.snp.makeConstraints { make in
-            make.top.leading.trailing.equalTo(safeAreaLayoutGuide)
+            makePromptConstraints(make, hidden: false)
         }
 
         for i in 0..<maxNumOfSuggestions {
@@ -129,12 +150,12 @@ final class OverlayView: UIView {
     }
 
     private func updateLayout(for iPadView: Bool) {
-        searchSuggestionsPrompt.backgroundColor = iPadView ? .clear : .ink90
+        searchSuggestionsPrompt.backgroundColor = iPadView || usesCard ? .clear : .ink90
 
         topBorder.snp.remakeConstraints { make in
             make.top.equalTo(searchSuggestionsPrompt.snp.bottom)
             make.leading.trailing.equalTo(safeAreaLayoutGuide)
-            make.height.equalTo(iPadView ? 0.5 : 0)
+            make.height.equalTo(iPadView && !usesCard ? 0.5 : 0)
         }
 
         self.searchButtonGroup[0].snp.remakeConstraints { make in
@@ -142,6 +163,8 @@ final class OverlayView: UIView {
             if iPadView {
                 make.width.equalTo(searchSuggestionsPrompt).multipliedBy(UIConstants.layout.suggestionViewWidthMultiplier)
                 make.centerX.equalToSuperview()
+            } else if usesCard {
+                make.leading.trailing.equalTo(safeAreaLayoutGuide).inset(cardMargin)
             } else {
                 make.width.equalTo(safeAreaLayoutGuide)
                 make.leading.trailing.equalTo(safeAreaLayoutGuide)
@@ -152,7 +175,7 @@ final class OverlayView: UIView {
             self.searchButtonGroup[i].snp.removeConstraints()
             self.searchButtonGroup[i].snp.makeConstraints { make in
                 make.top.equalTo(searchButtonGroup[i-1].snp.bottom)
-                make.leading.trailing.equalTo(iPadView ? searchButtonGroup[i-1] :safeAreaLayoutGuide)
+                make.leading.trailing.equalTo(iPadView || usesCard ? searchButtonGroup[i-1] : safeAreaLayoutGuide)
                 make.height.equalTo(UIConstants.layout.overlayButtonHeight)
             }
 
@@ -170,11 +193,16 @@ final class OverlayView: UIView {
             }
         }
 
-        findInPageButton.backgroundColor = iPadView ? .secondarySystemBackground.withAlphaComponent(0.95) : .foundation
+        findInPageButton.backgroundColor = usesCard ? .clear : iPadView ? .secondarySystemBackground.withAlphaComponent(0.95) : .foundation
 
         remakeConstraintsForFindInPage()
 
-        if iPadView {
+        if usesCard {
+            findInPageButton.layer.cornerRadius = 0
+            lastSeparator.backgroundColor = .separator
+            topBorder.backgroundColor = .clear
+            copyButton.backgroundColor = .clear
+        } else if iPadView {
             findInPageButton.layer.cornerRadius = UIConstants.layout.suggestionViewCornerRadius
             findInPageButton.clipsToBounds =  true
             findInPageButton.layer.maskedCorners = [.layerMaxXMaxYCorner, .layerMinXMaxYCorner]
@@ -187,6 +215,7 @@ final class OverlayView: UIView {
             topBorder.backgroundColor =  .grey90.withAlphaComponent(0.4)
         }
         setColorstToSearchButtons()
+        updateCardBackground()
     }
 
     private func makeSearchSuggestionButton(atIndex i: Int) {
@@ -206,7 +235,7 @@ final class OverlayView: UIView {
 
         if i != 0 {
             let separator = UIView()
-            separator.backgroundColor = .systemGray
+            separator.backgroundColor = Glass.isAvailable ? .separator : .systemGray
             self.separatorGroup.append(separator)
             searchButton.addSubview(separator)
 
@@ -224,8 +253,8 @@ final class OverlayView: UIView {
 
     func setColorstToSearchButtons() {
         for button in searchButtonGroup {
-            button.backgroundColor = isIpadView ? .secondarySystemBackground.withAlphaComponent(0.95) : .foundation
-            button.highlightedBackgroundColor = .searchSuggestionButtonHighlight
+            button.backgroundColor = usesCard ? .clear : isIpadView ? .secondarySystemBackground.withAlphaComponent(0.95) : .foundation
+            button.highlightedBackgroundColor = usesCard ? .label.withAlphaComponent(0.08) : .searchSuggestionButtonHighlight
         }
     }
 
@@ -300,7 +329,9 @@ final class OverlayView: UIView {
             self.updateSearchSuggestionsPrompt(hidden: searchSuggestionsPromptHidden)
             // Hide the autocomplete button on home screen and when the user is typing
             self.addToAutocompleteButton.isHidden = true
-            if !self.isIpadView {
+            if self.usesCard {
+                self.topBorder.backgroundColor = .clear
+            } else if !self.isIpadView {
                 self.topBorder.backgroundColor =  searchSuggestionsPromptHidden ? .grey90.withAlphaComponent(0.4) : UIColor(rgb: 0x42455A)
             }
             self.updateSearchButtons()
@@ -314,6 +345,7 @@ final class OverlayView: UIView {
                 findInPageHidden: hideFindInPage,
                 lastSearchButtonIndex: lastSearchButtonIndex
             )
+            self.updateCardBackground()
         }
     }
 
@@ -344,6 +376,8 @@ final class OverlayView: UIView {
                 } else {
                     make.leading.equalTo(searchSuggestionsPrompt.snp.leading)
                 }
+            } else if usesCard {
+                make.leading.trailing.equalTo(searchButtonGroup[0])
             } else {
                 make.leading.trailing.equalTo(safeAreaLayoutGuide)
             }
@@ -384,13 +418,18 @@ final class OverlayView: UIView {
                 make.top.equalTo(topBorder.snp.bottom)
             }
 
-            make.leading.trailing.equalTo(safeAreaLayoutGuide)
+            if usesCard {
+                make.leading.trailing.equalTo(searchButtonGroup[0])
+            } else {
+                make.leading.trailing.equalTo(safeAreaLayoutGuide)
+            }
             make.height.equalTo(UIConstants.layout.overlayButtonHeight)
         }
     }
 
     private func updateDesign(_ shouldShowFindInPage: Bool) {
-        guard isIpadView  else {
+        guard isIpadView, !usesCard else {
+            updateCardBackground()
             return
         }
         topBorder.backgroundColor = .clear
@@ -426,6 +465,8 @@ final class OverlayView: UIView {
                 } else {
                     make.leading.equalTo(searchSuggestionsPrompt.snp.leading)
                 }
+            } else if usesCard {
+                make.leading.trailing.equalTo(searchButtonGroup[0])
             } else {
                 make.leading.trailing.equalTo(safeAreaLayoutGuide)
             }
@@ -516,7 +557,7 @@ final class OverlayView: UIView {
         self.isUserInteractionEnabled = false
         copyButton.isHidden = false
         addToAutocompleteButton.isHidden = true
-        self.backgroundColor = isOnHomeView ? .clear : .scrim.withAlphaComponent(0.48)
+        self.backgroundColor = isOnHomeView || Glass.isAvailable ? .clear : .scrim.withAlphaComponent(0.48)
         animateHidden(false, duration: UIConstants.layout.overlayAnimationDuration) {
             self.isUserInteractionEnabled = true
         }
@@ -530,11 +571,39 @@ final class OverlayView: UIView {
         searchSuggestionsPrompt.isHidden = hidden
         updateSearchButtons()
         searchSuggestionsPrompt.snp.remakeConstraints { make in
-            make.top.leading.trailing.equalTo(safeAreaLayoutGuide)
+            makePromptConstraints(make, hidden: hidden)
+        }
+        updateCardBackground()
+    }
 
-            if hidden {
-                make.height.equalTo(0)
-            }
+    private func makePromptConstraints(_ make: ConstraintMaker, hidden: Bool) {
+        if usesCard && !isIpadView {
+            make.top.equalTo(safeAreaLayoutGuide).offset(cardMargin / 2)
+            make.leading.trailing.equalTo(safeAreaLayoutGuide).inset(cardMargin)
+        } else {
+            make.top.leading.trailing.equalTo(safeAreaLayoutGuide)
+        }
+        if hidden {
+            make.height.equalTo(0)
+        }
+    }
+
+    /// Fits the glass card to the rows that show: the prompt, suggestions, find in page and copy.
+    private func updateCardBackground() {
+        guard usesCard else { cardBackground.isHidden = true; return }
+        let promptShows = !searchSuggestionsPrompt.isHidden
+        let rows: [UIView] = searchButtonGroup.filter { !$0.isHidden } as [UIView]
+            + [findInPageButton, copyButton].filter { !$0.isHidden }
+        guard let first = promptShows ? searchSuggestionsPrompt : rows.first,
+              let last = rows.last ?? (promptShows ? searchSuggestionsPrompt : nil) else {
+            cardBackground.isHidden = true
+            return
+        }
+        cardBackground.isHidden = false
+        cardBackground.snp.remakeConstraints { make in
+            make.top.equalTo(first)
+            make.bottom.equalTo(last)
+            make.leading.trailing.equalTo(searchButtonGroup[0])
         }
     }
 }

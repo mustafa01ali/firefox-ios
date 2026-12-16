@@ -4,6 +4,7 @@
 
 import UIKit
 import DesignSystem
+import UIHelpers
 
 protocol FindInPageBarDelegate: AnyObject {
     func findInPage(_ findInPage: FindInPageBar, didTextChange text: String)
@@ -56,6 +57,15 @@ final class FindInPageBar: UIView {
         super.init(frame: frame)
 
         backgroundColor = .foundation
+        // With Liquid Glass the bar is a glass capsule floating over the page and keyboard.
+        let glass = Glass.makeBackground(tint: .systemBackground.withAlphaComponent(0.75))
+        if let glass {
+            backgroundColor = .clear
+            addSubview(glass)
+            glass.snp.makeConstraints { make in
+                make.edges.equalTo(self).inset(UIEdgeInsets(top: 3, left: 8, bottom: 3, right: 8))
+            }
+        }
 
         searchText.addTarget(self, action: #selector(didTextChange), for: .editingChanged)
         searchText.textColor = .primaryText
@@ -77,7 +87,7 @@ final class FindInPageBar: UIView {
         matchCountView.accessibilityIdentifier = "FindInPage.matchCount"
         addSubview(matchCountView)
 
-        previousButton.setImage(.findPrevious, for: [])
+        previousButton.setImage(Glass.symbol("chevron.up", fallback: .findPrevious), for: [])
         previousButton.setTitleColor(.white, for: [])
         previousButton.accessibilityLabel = UIConstants.strings.findInPagePreviousLabel
         previousButton.addTarget(self, action: #selector(didFindPrevious), for: .touchUpInside)
@@ -85,7 +95,7 @@ final class FindInPageBar: UIView {
         previousButton.isEnabled = false
         addSubview(previousButton)
 
-        nextButton.setImage(.findNext, for: [])
+        nextButton.setImage(Glass.symbol("chevron.down", fallback: .findNext), for: [])
         nextButton.setTitleColor(.white, for: [])
         nextButton.accessibilityLabel = UIConstants.strings.findInPageNextLabel
         nextButton.addTarget(self, action: #selector(didFindNext), for: .touchUpInside)
@@ -94,7 +104,7 @@ final class FindInPageBar: UIView {
         addSubview(nextButton)
 
         let closeButton = UIButton()
-        closeButton.setImage(.stopMenu, for: [])
+        closeButton.setImage(Glass.symbol("xmark", fallback: .stopMenu), for: [])
         closeButton.setTitleColor(.white, for: [])
         closeButton.accessibilityLabel = UIConstants.strings.findInPageDoneLabel
         closeButton.addTarget(self, action: #selector(didPressClose), for: .touchUpInside)
@@ -103,10 +113,16 @@ final class FindInPageBar: UIView {
 
         let topBorder = UIView()
         topBorder.backgroundColor = .foundation
+        topBorder.isHidden = glass != nil
         addSubview(topBorder)
+        if glass != nil {
+            for button in [previousButton, nextButton, closeButton] { button.tintColor = .primaryText }
+        }
 
         searchText.snp.makeConstraints { make in
-            make.leading.top.bottom.equalTo(self).inset(UIConstants.layout.findInPageSearchTextInsets)
+            var insets = UIConstants.layout.findInPageSearchTextInsets
+            if glass != nil { insets.left += 14 }
+            make.leading.top.bottom.equalTo(self).inset(insets)
         }
         searchText.setContentHuggingPriority(.defaultLow, for: .horizontal)
         searchText.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
@@ -133,7 +149,8 @@ final class FindInPageBar: UIView {
         closeButton.snp.makeConstraints { make in
             make.leading.equalTo(nextButton.snp.trailing)
             make.size.equalTo(self.snp.height)
-            make.trailing.centerY.equalTo(self)
+            make.centerY.equalTo(self)
+            make.trailing.equalTo(self).inset(glass == nil ? 0 : 12)
         }
 
         topBorder.snp.makeConstraints { make in

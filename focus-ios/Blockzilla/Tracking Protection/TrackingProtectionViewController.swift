@@ -245,10 +245,12 @@ final class TrackingProtectionViewController: UIViewController {
             let doneButton = UIBarButtonItem(title: UIConstants.strings.done, style: .plain, target: self, action: #selector(doneTapped))
             doneButton.tintColor = .accent
             navigationItem.rightBarButtonItem = doneButton
-            self.navigationController?.navigationBar.setBackgroundImage(UIImage(), for: .default)
-            self.navigationController?.navigationBar.shadowImage = UIImage()
-            self.navigationController?.navigationBar.layoutIfNeeded()
-            self.navigationController?.navigationBar.isTranslucent = false
+            if !Glass.isAvailable {
+                self.navigationController?.navigationBar.setBackgroundImage(UIImage(), for: .default)
+                self.navigationController?.navigationBar.shadowImage = UIImage()
+                self.navigationController?.navigationBar.layoutIfNeeded()
+                self.navigationController?.navigationBar.isTranslucent = false
+            }
 
             onboardingEventsHandler.send(.showTrackingProtection)
             cancellable = onboardingEventsHandler

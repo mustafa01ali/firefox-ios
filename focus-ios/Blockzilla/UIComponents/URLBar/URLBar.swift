@@ -6,6 +6,7 @@ import UIKit
 import SnapKit
 import Glean
 import Combine
+import UIHelpers
 
 enum Source: String {
    case action, shortcut, suggestion, topsite, widget, none
@@ -45,6 +46,10 @@ final class URLBar: UIView {
         let view = UIView()
         view.backgroundColor = .secondaryButton
         view.layer.cornerRadius = UIConstants.layout.urlBarCornerRadius
+        if #available(iOS 26.0, *) {
+            view.backgroundColor = .clear
+            view.cornerConfiguration = .capsule()
+        }
         view.setContentCompressionResistancePriority(UILayoutPriority(rawValue: UIConstants.layout.urlBarLayoutPriorityRawValue), for: .horizontal)
         view.setContentHuggingPriority(UILayoutPriority(rawValue: UIConstants.layout.urlBarLayoutPriorityRawValue), for: .horizontal)
         return view
@@ -54,6 +59,12 @@ final class URLBar: UIView {
         let view = UIView()
         view.backgroundColor = .locationBar
         view.layer.cornerRadius = UIConstants.layout.urlBarCornerRadius
+        if #available(iOS 26.0, *), let glass = Glass.makeBackground() {
+            view.backgroundColor = .clear
+            view.cornerConfiguration = .capsule()
+            view.addSubview(glass)
+            glass.snp.makeConstraints { make in make.edges.equalToSuperview() }
+        }
         view.setContentCompressionResistancePriority(UILayoutPriority(rawValue: UIConstants.layout.urlBarLayoutPriorityRawValue), for: .horizontal)
         view.setContentHuggingPriority(UILayoutPriority(rawValue: UIConstants.layout.urlBarLayoutPriorityRawValue), for: .horizontal)
         return view
@@ -126,6 +137,12 @@ final class URLBar: UIView {
         button.isPointerInteractionEnabled = true
         return button
     }()
+
+    /// One glass capsule behind the back and forward buttons, so they read as a group.
+    private lazy var navigationGlass: UIView? = Glass.makeBackground()
+
+    /// A glass capsule behind the domain shown while the bar is collapsed.
+    private lazy var collapsedGlass: UIView? = Glass.makeBackground()
 
     private lazy var backButton: UIButton = {
         let button = UIButton()
@@ -227,20 +244,31 @@ final class URLBar: UIView {
     private let leftBarViewLayoutGuide = UILayoutGuide()
     private let rightBarViewLayoutGuide = UILayoutGuide()
     private var windowControlAdjustedLayoutGuide: UILayoutGuide {
-        if #available(iOS 26.0, *) {
+        if isAtBottom {
+            return safeAreaLayoutGuide
+        } else if #available(iOS 26.0, *) {
             return layoutGuide(for: .margins(cornerAdaptation: .horizontal))
         } else {
             return safeAreaLayoutGuide
         }
     }
     private var windowControlAdjustedLayoutInset: CGFloat {
-        if #available(iOS 26.0, *) {
+        if isAtBottom {
+            return 0
+        } else if #available(iOS 26.0, *) {
             return 0
         } else {
             return UIConstants.layout.urlBarMargin
         }
     }
     var draggableUrlTextView: UIView { return urlTextField }
+
+    private var pillHeight: CGFloat {
+        isAtBottom ? BrowserToolbar.controlSize : UIConstants.layout.urlBarBorderHeight
+    }
+    private var pillMargin: CGFloat {
+        isAtBottom ? 4 : UIConstants.layout.urlBarMargin
+    }
 
     var centerURLBar = false {
         didSet {
@@ -251,6 +279,12 @@ final class URLBar: UIView {
     private var centeredURLConstraints = [Constraint]()
     private var fullWidthURLConstraints = [Constraint]()
     var editingURLTextConstrains = [Constraint]()
+    /// Spaces the capsule from the round glass cancel button while editing, matching the gap to
+    /// the menu button on the other side.
+    private lazy var cancelButtonGap = urlBarBorderView.leadingAnchor.constraint(
+        equalTo: cancelButton.trailingAnchor,
+        constant: UIConstants.layout.contextMenuButtonMargin
+    )
     var isIPadRegularDimensions = false {
         didSet {
             updateViews()
@@ -301,8 +335,13 @@ final class URLBar: UIView {
         return true
     }
 
-    init(viewModel: URLBarViewModel) {
+    /// Whether the bar sits at the bottom of the screen, as one floating glass capsule beside the
+    /// browser toolbar's controls.
+    let isAtBottom: Bool
+
+    init(viewModel: URLBarViewModel, isAtBottom: Bool = false) {
         self.viewModel = viewModel
+        self.isAtBottom = isAtBottom
         super.init(frame: CGRect.zero)
         isIPadRegularDimensions = traitCollection.horizontalSizeClass == .regular && traitCollection.verticalSizeClass == .regular
 
@@ -336,8 +375,34 @@ final class URLBar: UIView {
     }
 
     private func setupViewHierarchy() {
+        backButton.setImage(Glass.symbol("chevron.backward", fallback: .backActive), for: .normal)
+        forwardButton.setImage(Glass.symbol("chevron.forward", fallback: .forwardActive), for: .normal)
+        deleteButton.setImage(Glass.symbol("trash", fallback: .delete), for: .normal)
+        contextMenuButton.setImage(Glass.symbol("ellipsis", fallback: .hamburgerMenu), for: .normal)
+        [backButton, forwardButton].forEach { $0.tintColor = .primaryText }
+        contextMenuButton.applyGlassStyle()
+        deleteButton.applyGlassStyle(prominent: true, tint: .accent)
+        if Glass.isAvailable {
+            cancelButton.setImage(Glass.symbol("xmark", fallback: .cancel), for: .normal)
+            cancelButton.tintColor = .primaryText
+            cancelButton.applyGlassStyle()
+            // Glass buttons have a fixed size; a required hug on their intrinsic width would fight it.
+            [contextMenuButton, cancelButton, deleteButton].forEach {
+                $0.setContentHuggingPriority(.defaultHigh, for: .horizontal)
+                $0.setContentCompressionResistancePriority(.defaultHigh, for: .horizontal)
+            }
+        }
+        if let navigationGlass {
+            addSubview(navigationGlass)
+        }
         addSubview(backButton)
         addSubview(forwardButton)
+        navigationGlass?.snp.makeConstraints { make in
+            make.leading.equalTo(backButton)
+            make.trailing.equalTo(forwardButton)
+            make.centerY.equalTo(backButton)
+            make.height.equalTo(UIConstants.layout.urlBarButtonTargetSize)
+        }
         addSubview(deleteButton)
         addSubview(contextMenuButton)
         urlBarBackgroundView.addSubview(textAndLockContainer)
@@ -361,14 +426,21 @@ final class URLBar: UIView {
         leftBarViewLayoutGuide.snp.makeConstraints { (make) in
             make.centerY.equalToSuperview()
             make.height.equalTo(UIConstants.layout.urlBarButtonTargetSize)
-            make.width.equalTo(UIConstants.layout.urlBarButtonTargetSize).priority(900)
+            if Glass.isAvailable {
+                // Fits the round cancel button plus its gap to the field, which starts urlBarIconInset after this guide.
+                make.width.equalTo(
+                    UIConstants.layout.contextMenuButtonSize + UIConstants.layout.contextMenuButtonMargin - UIConstants.layout.urlBarIconInset
+                )
+            } else {
+                make.width.equalTo(UIConstants.layout.urlBarButtonTargetSize).priority(900)
+            }
 
             hideToolsetConstraints.append(
                 make.leading.equalTo(windowControlAdjustedLayoutGuide.snp.leading)
                     .offset(windowControlAdjustedLayoutInset).constraint
             )
 
-            showToolsetConstraints.append(make.leading.equalTo( forwardButton.snp.trailing).offset(UIConstants.layout.urlBarToolsetOffset).constraint)
+            showToolsetConstraints.append(make.leading.equalTo(forwardButton.snp.trailing).offset(toolsetLeadingGap).constraint)
         }
     }
 
@@ -377,10 +449,23 @@ final class URLBar: UIView {
             make.centerY.equalToSuperview()
             make.height.equalTo(UIConstants.layout.urlBarButtonTargetSize)
 
-            hideToolsetConstraints.append(make.trailing.equalTo(contextMenuButton.snp.leading).offset(-UIConstants.layout.urlBarIPadToolsetOffset).constraint)
+            hideToolsetConstraints.append(make.trailing.equalTo(contextMenuButton.snp.leading).offset(-iPadToolsetTrailingGap).constraint)
 
-            showToolsetConstraints.append(make.trailing.equalTo(contextMenuButton.snp.leading).offset(-UIConstants.layout.urlBarIPadToolsetOffset).constraint)
+            showToolsetConstraints.append(make.trailing.equalTo(contextMenuButton.snp.leading).offset(-iPadToolsetTrailingGap).constraint)
         }
+    }
+
+    private static let glassButtonSpacing: CGFloat = 8
+    private static let glassFieldGap: CGFloat = 16
+
+    private var toolsetLeadingGap: CGFloat {
+        Glass.isAvailable ? Self.glassFieldGap : UIConstants.layout.urlBarToolsetOffset
+    }
+
+    /// Room between the URL field and the menu button: the erase button, its spacing and the gap to the field.
+    private var iPadToolsetTrailingGap: CGFloat {
+        guard Glass.isAvailable else { return UIConstants.layout.urlBarIPadToolsetOffset }
+        return UIConstants.layout.contextMenuButtonSize + Self.glassButtonSpacing + Self.glassFieldGap
     }
 
     private func addBackButtonConstraints() {
@@ -393,10 +478,20 @@ final class URLBar: UIView {
         }
 
         backButton.snp.makeConstraints { make in
-            make.leading.equalTo(windowControlAdjustedLayoutGuide.snp.leading)
-                .offset(windowControlAdjustedLayoutInset)
+            if Glass.isAvailable {
+                make.leading.equalTo(windowControlAdjustedLayoutGuide.snp.leading)
+                    .offset(windowControlAdjustedLayoutInset).priority(.high)
+                make.leading.greaterThanOrEqualTo(self).offset(Self.glassFieldGap)
+            } else {
+                make.leading.equalTo(windowControlAdjustedLayoutGuide.snp.leading)
+                    .offset(windowControlAdjustedLayoutInset)
+            }
             make.centerY.equalTo(self)
-            make.width.equalTo(self).multipliedBy(toolsetButtonWidthMultiplier)
+            if Glass.isAvailable {
+                make.width.equalTo(UIConstants.layout.urlBarButtonTargetSize)
+            } else {
+                make.width.equalTo(self).multipliedBy(toolsetButtonWidthMultiplier)
+            }
         }
     }
 
@@ -410,7 +505,10 @@ final class URLBar: UIView {
 
     private func addContextMenuButtonConstraints() {
         contextMenuButton.snp.makeConstraints { make in
-            if inBrowsingMode {
+            if inBrowsingMode && Glass.isAvailable {
+                make.trailing.equalTo(safeAreaLayoutGuide).priority(.high)
+                make.trailing.lessThanOrEqualTo(self).offset(-Self.glassFieldGap)
+            } else if inBrowsingMode {
                 make.trailing.equalTo(safeAreaLayoutGuide)
             } else {
                 make.trailing.equalTo(safeAreaLayoutGuide).offset(-UIConstants.layout.contextMenuButtonMargin)
@@ -422,18 +520,23 @@ final class URLBar: UIView {
 
     private func addDeleteButtonConstraints() {
         deleteButton.snp.makeConstraints { make in
-            make.trailing.equalTo(contextMenuButton.snp.leading).inset(isIPadRegularDimensions ? UIConstants.layout.deleteButtonOffset : UIConstants.layout.deleteButtonMarginContextMenu)
             make.centerY.equalTo(self)
-            make.size.equalTo(backButton)
+            if Glass.isAvailable {
+                make.trailing.equalTo(contextMenuButton.snp.leading).offset(-Self.glassButtonSpacing)
+                make.size.equalTo(contextMenuButton)
+            } else {
+                make.trailing.equalTo(contextMenuButton.snp.leading).inset(isIPadRegularDimensions ? UIConstants.layout.deleteButtonOffset : UIConstants.layout.deleteButtonMarginContextMenu)
+                make.size.equalTo(backButton)
+            }
         }
     }
 
     private func addUrlBarBorderViewConstraints() {
         urlBarBorderView.snp.makeConstraints { make in
-            make.height.equalTo(UIConstants.layout.urlBarBorderHeight).priority(.medium)
-            make.top.bottom.equalToSuperview().inset(UIConstants.layout.urlBarMargin)
+            make.height.equalTo(pillHeight).priority(.medium)
+            make.top.bottom.equalToSuperview().inset(pillMargin)
 
-            compressedBarConstraints.append(make.height.equalTo(UIConstants.layout.urlBarBorderHeight).constraint)
+            compressedBarConstraints.append(make.height.equalTo(pillHeight).constraint)
             if inBrowsingMode {
                 compressedBarConstraints.append(
                     make.trailing.equalTo(windowControlAdjustedLayoutGuide.snp.trailing)
@@ -445,7 +548,10 @@ final class URLBar: UIView {
 
             expandedBarConstraints.append(make.trailing.equalTo(rightBarViewLayoutGuide.snp.trailing).constraint)
 
-            showLeftBarViewConstraints.append(make.leading.lessThanOrEqualTo(leftBarViewLayoutGuide.snp.trailing).offset(UIConstants.layout.urlBarIconInset).constraint)
+            showLeftBarViewConstraints.append(
+                make.leading.lessThanOrEqualTo(leftBarViewLayoutGuide.snp.trailing).offset(UIConstants.layout.urlBarIconInset)
+                    .priority(Glass.isAvailable ? .high : .required).constraint
+            )
 
             hideLeftBarViewConstraints.append(make.leading.equalTo(shieldIcon.snp.leading).offset(-UIConstants.layout.urlBarIconInset).constraint)
 
@@ -461,8 +567,14 @@ final class URLBar: UIView {
 
     private func addCancelButtonConstraints() {
         cancelButton.snp.makeConstraints { make in
-            make.leading.trailing.equalTo(leftBarViewLayoutGuide)
-            make.top.bottom.equalToSuperview()
+            if Glass.isAvailable {
+                make.leading.equalTo(leftBarViewLayoutGuide)
+                make.centerY.equalTo(leftBarViewLayoutGuide)
+                make.size.equalTo(contextMenuButton)
+            } else {
+                make.leading.trailing.equalTo(leftBarViewLayoutGuide)
+                make.top.bottom.equalToSuperview()
+            }
         }
     }
 
@@ -509,13 +621,23 @@ final class URLBar: UIView {
 
     private func addTruncatedUrlTextConstraints() {
         truncatedUrlText.snp.makeConstraints { make in
-            make.centerY.equalTo(self).offset(8)
+            make.centerY.equalTo(self).offset(isAtBottom || Glass.isAvailable ? 0 : 8)
             make.leading.trailing.equalToSuperview()
             make.bottom.equalToSuperview().offset(UIConstants.layout.truncatedUrlTextOffset)
         }
     }
 
     private func addCollapsedUrlAndLockWrapperConstraints() {
+        if let collapsedGlass {
+            collapsedGlass.alpha = 0
+            insertSubview(collapsedGlass, belowSubview: collapsedUrlAndLockWrapper)
+            collapsedGlass.snp.makeConstraints { make in
+                make.centerX.equalTo(truncatedUrlText)
+                make.centerY.equalTo(truncatedUrlText).offset(4)
+                make.width.equalTo(truncatedUrlText).offset(28)
+                make.height.equalTo(UIConstants.layout.collapsedUrlBarHeight + 12)
+            }
+        }
         collapsedUrlAndLockWrapper.snp.makeConstraints { make in
             make.centerX.equalTo(self)
             make.top.bottom.equalTo(truncatedUrlText)
@@ -687,7 +809,7 @@ final class URLBar: UIView {
 
         if isIPadRegularDimensions {
             leftBarViewLayoutGuide.snp.remakeConstraints { (make) in
-                make.leading.equalTo(forwardButton.snp.trailing).offset(UIConstants.layout.urlBarToolsetOffset)
+                make.leading.equalTo(forwardButton.snp.trailing).offset(toolsetLeadingGap)
             }
         } else {
             leftBarViewLayoutGuide.snp.makeConstraints { make in
@@ -698,7 +820,7 @@ final class URLBar: UIView {
 
         rightBarViewLayoutGuide.snp.makeConstraints { (make) in
             if  isIPadRegularDimensions {
-                make.trailing.equalTo(contextMenuButton.snp.leading).offset(-UIConstants.layout.urlBarIPadToolsetOffset)
+                make.trailing.equalTo(contextMenuButton.snp.leading).offset(-iPadToolsetTrailingGap)
             } else {
                 make.trailing.greaterThanOrEqualTo(contextMenuButton.snp.leading).offset(-UIConstants.layout.urlBarToolsetOffset)
             }
@@ -874,6 +996,7 @@ final class URLBar: UIView {
 
             shieldIcon.animateHidden(false, duration: UIConstants.layout.urlBarTransitionAnimationDuration)
             cancelButton.animateHidden(true, duration: UIConstants.layout.urlBarTransitionAnimationDuration)
+            cancelButtonGap.isActive = false
 
             setTextToURL()
             deactivate()
@@ -887,6 +1010,7 @@ final class URLBar: UIView {
 
             shieldIcon.animateHidden(false, duration: UIConstants.layout.urlBarTransitionAnimationDuration)
             cancelButton.animateHidden(true, duration: UIConstants.layout.urlBarTransitionAnimationDuration)
+            cancelButtonGap.isActive = false
 
             setTextToURL()
             borderColor = .foundation
@@ -918,6 +1042,7 @@ final class URLBar: UIView {
 
             shieldIcon.animateHidden(true, duration: UIConstants.layout.urlBarTransitionAnimationDuration)
             cancelButton.animateHidden(isIPadRegularDimensions ? true : false, duration: UIConstants.layout.urlBarTransitionAnimationDuration)
+            cancelButtonGap.isActive = Glass.isAvailable && !isIPadRegularDimensions
             contextMenuButton.isEnabled = true
             borderColor = .foundation
             backgroundColor = .clear
@@ -936,7 +1061,7 @@ final class URLBar: UIView {
                     make.edges.equalToSuperview().inset(showBackgroundView ? UIConstants.layout.urlBarBorderInset : 1)
                 }
 
-                self.urlBarBorderView.backgroundColor = borderColor
+                self.urlBarBorderView.backgroundColor = Glass.isAvailable ? .clear : borderColor
             },
             completion: { finished in
                 if finished {
@@ -950,10 +1075,10 @@ final class URLBar: UIView {
 
     func updateURLBorderConstraints() {
         self.urlBarBorderView.snp.remakeConstraints { make in
-            make.height.equalTo(UIConstants.layout.urlBarBorderHeight).priority(.medium)
-            make.top.bottom.equalToSuperview().inset(UIConstants.layout.urlBarMargin)
+            make.height.equalTo(pillHeight).priority(.medium)
+            make.top.bottom.equalToSuperview().inset(pillMargin)
 
-            compressedBarConstraints.append(make.height.equalTo(UIConstants.layout.urlBarBorderHeight).constraint)
+            compressedBarConstraints.append(make.height.equalTo(pillHeight).constraint)
             if inBrowsingMode {
                 compressedBarConstraints.append(
                     make.trailing.equalTo(windowControlAdjustedLayoutGuide.snp.trailing)
@@ -1052,9 +1177,13 @@ final class URLBar: UIView {
             centerURLBar = shouldShowToolset
         }
 
-        backButton.animateHidden(isHidden, duration: UIConstants.layout.urlBarTransitionAnimationDuration)
-        forwardButton.animateHidden(isHidden, duration: UIConstants.layout.urlBarTransitionAnimationDuration)
-        deleteButton.animateHidden(isHidden, duration: UIConstants.layout.urlBarTransitionAnimationDuration)
+        // On a phone the field spans the bar while editing, so the toolset steps aside.
+        let isEditingOnPhone = state == .editing && Glass.isAvailable && !isIPadRegularDimensions
+        let hidesToolset = isHidden || isEditingOnPhone
+        backButton.animateHidden(hidesToolset, duration: UIConstants.layout.urlBarTransitionAnimationDuration)
+        forwardButton.animateHidden(hidesToolset, duration: UIConstants.layout.urlBarTransitionAnimationDuration)
+        navigationGlass?.animateHidden(hidesToolset, duration: UIConstants.layout.urlBarTransitionAnimationDuration)
+        deleteButton.animateHidden(hidesToolset, duration: UIConstants.layout.urlBarTransitionAnimationDuration)
         contextMenuButton.animateHidden(!inBrowsingMode ? false : (isIPadRegularDimensions ? false : isHidden), duration: UIConstants.layout.urlBarTransitionAnimationDuration)
     }
 
@@ -1097,7 +1226,12 @@ final class URLBar: UIView {
         let fullUrl = components?.url?.absoluteString ?? ""
         let truncatedURL = formatAndTruncateURLTextField(urlString: fullUrl)
         urlTextField.attributedText = truncatedURL
-        truncatedUrlText.attributedText = truncatedURL
+        truncatedUrlText.attributedText = truncatedURL.map {
+            let text = NSMutableAttributedString(attributedString: $0)
+            let range = NSRange(location: 0, length: text.length)
+            text.addAttributes([.foregroundColor: UIColor.primaryText, .font: UIFont.footnote12Semibold], range: range)
+            return text
+        }
     }
     
     private func formatAndTruncateURLTextField(urlString: String) -> NSAttributedString? {
@@ -1161,6 +1295,8 @@ final class URLBar: UIView {
         collapsedUrlAndLockWrapper.alpha = collapseAlpha
         backButton.alpha = shouldShowToolset ? expandAlpha : 0
         forwardButton.alpha = shouldShowToolset ? expandAlpha : 0
+        navigationGlass?.alpha = shouldShowToolset ? expandAlpha : 0
+        collapsedGlass?.alpha = collapseAlpha
         deleteButton.alpha = shouldShowToolset ? expandAlpha : 0
         contextMenuButton.alpha = expandAlpha
 
@@ -1270,9 +1406,22 @@ private final class URLTextField: AutocompleteTextField {
         return getInsetRect(forBounds: bounds)
     }
 
+    /// Starts the placeholder just after the caret, so the caret never sits on its first letter.
+    override func placeholderRect(forBounds bounds: CGRect) -> CGRect {
+        let rect = getInsetRect(forBounds: bounds)
+        guard isEditing, Glass.isAvailable else { return rect }
+        let shift: CGFloat = 3
+        let dx = effectiveUserInterfaceLayoutDirection == .rightToLeft ? 0 : shift
+        return CGRect(x: rect.minX + dx, y: rect.minY, width: rect.width - shift, height: rect.height)
+    }
+
     private func getInsetRect(forBounds bounds: CGRect) -> CGRect {
-        // Add internal padding.
-        let inset = bounds.insetBy(dx: UIConstants.layout.urlBarWidthInset, dy: UIConstants.layout.urlBarContainerHeightInset)
+        // Add internal padding. While editing the shield is hidden, so the text needs the same
+        // breathing room from the glass capsule's rounded end that the shield gives it.
+        var inset = bounds.insetBy(dx: UIConstants.layout.urlBarWidthInset, dy: UIConstants.layout.urlBarContainerHeightInset)
+        if isEditing, Glass.isAvailable {
+            inset = inset.inset(by: UIEdgeInsets(top: 0, left: 14, bottom: 0, right: 0))
+        }
 
         // Add a right margin so we don't overlap with the clear button.
         var clearButtonWidth: CGFloat = 0
