@@ -6,6 +6,7 @@ import UIKit
 import SnapKit
 import Glean
 import Combine
+import UIHelpers
 
 enum Source: String {
    case action, shortcut, suggestion, topsite, widget, none
@@ -45,6 +46,10 @@ final class URLBar: UIView {
         let view = UIView()
         view.backgroundColor = .secondaryButton
         view.layer.cornerRadius = UIConstants.layout.urlBarCornerRadius
+        if #available(iOS 26.0, *) {
+            view.backgroundColor = .clear
+            view.cornerConfiguration = .capsule()
+        }
         view.setContentCompressionResistancePriority(UILayoutPriority(rawValue: UIConstants.layout.urlBarLayoutPriorityRawValue), for: .horizontal)
         view.setContentHuggingPriority(UILayoutPriority(rawValue: UIConstants.layout.urlBarLayoutPriorityRawValue), for: .horizontal)
         return view
@@ -54,6 +59,12 @@ final class URLBar: UIView {
         let view = UIView()
         view.backgroundColor = .locationBar
         view.layer.cornerRadius = UIConstants.layout.urlBarCornerRadius
+        if #available(iOS 26.0, *), let glass = Glass.makeBackground() {
+            view.backgroundColor = .clear
+            view.cornerConfiguration = .capsule()
+            view.addSubview(glass)
+            glass.snp.makeConstraints { make in make.edges.equalToSuperview() }
+        }
         view.setContentCompressionResistancePriority(UILayoutPriority(rawValue: UIConstants.layout.urlBarLayoutPriorityRawValue), for: .horizontal)
         view.setContentHuggingPriority(UILayoutPriority(rawValue: UIConstants.layout.urlBarLayoutPriorityRawValue), for: .horizontal)
         return view
@@ -337,6 +348,7 @@ final class URLBar: UIView {
     }
 
     private func setupViewHierarchy() {
+        [backButton, forwardButton, deleteButton, contextMenuButton].forEach { $0.applyGlassStyle() }
         addSubview(backButton)
         addSubview(forwardButton)
         addSubview(deleteButton)
@@ -937,7 +949,7 @@ final class URLBar: UIView {
                     make.edges.equalToSuperview().inset(showBackgroundView ? UIConstants.layout.urlBarBorderInset : 1)
                 }
 
-                self.urlBarBorderView.backgroundColor = borderColor
+                self.urlBarBorderView.backgroundColor = Glass.isAvailable ? .clear : borderColor
             },
             completion: { finished in
                 if finished {

@@ -76,3 +76,13 @@ Xcode 27.3 can fold the simulator from a UI test: `XCUIDevice.shared.hinge?.angl
 runtime, setting or reading the angle is "unsupported on this device". `fold-postures.png` shows
 both screens folded and unfolded with the app open. Folding while browsing moves Focus between
 the rail on the outer screen and the toolset in the URL bar on the inner screen, and back.
+
+## Everywhere: page colour and Liquid Glass
+
+The page colour now applies to all browser chrome while browsing, on every device: the URL bar
+strip, the status bar area, the bottom toolbar, and a backdrop that fills any column beside the
+content, such as the camera column of the Duo's inner screen. On iOS 26 and later the controls are
+Liquid Glass: the toolbar buttons sit in one interactive glass capsule (floating at the bottom on
+iPhone, upright in the rail on the Duo's outer screen), the URL field is a glass capsule, and the
+URL bar's buttons use the `.glass()` button style. Earlier systems keep the previous look.
+`glass-everywhere.png` shows the Duo closed and open, an iPhone 18 Pro and an iPad mini.

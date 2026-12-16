@@ -13,6 +13,7 @@ public final class BrowserToolbar: UIView {
     private let backgroundBright = UIView()
     private let stackView = UIStackView()
     private let backgroundView = UIView()
+    private let buttonCapsule = Glass.makeCapsule()
 
     private lazy var backButton: UIButton = {
         let backButton = UIButton()
@@ -67,17 +68,24 @@ public final class BrowserToolbar: UIView {
             stackView.axis = railEdge == nil ? .horizontal : .vertical
             stackView.distribution = railEdge == nil ? .fillEqually : .equalCentering
             contextMenuButton.contentEdgeInsets = railEdge == nil ? UIConstants.layout.toolbarButtonInsets : .zero
+            // The menu button is shorter than the others, so pad below it to center its icon as far
+            // from the end of the rail as the back button's.
+            let menuPadding = (UIConstants.layout.browserToolbarHeight - UIConstants.layout.contextMenuIconSize) / 2
+            stackView.isLayoutMarginsRelativeArrangement = railEdge != nil
+            stackView.directionalLayoutMargins = NSDirectionalEdgeInsets(top: 0, leading: 0, bottom: railEdge == nil ? 0 : menuPadding, trailing: 0)
             NSLayoutConstraint.deactivate(railConstraints + horizontalConstraints)
             railConstraints = railEdge.map(makeRailConstraints) ?? []
             NSLayoutConstraint.activate(railEdge == nil ? horizontalConstraints : railConstraints)
-            updateRailAppearance()
         }
     }
 
-    /// The color of the rail, such as the background of the page beside it, with icons that contrast
-    /// with it. `nil`, and any horizontal toolbar, keep the toolbar's own colors.
-    public var railBackgroundColor: UIColor? {
-        didSet { updateRailAppearance() }
+    /// The color behind the buttons, such as the background of the page, with icons that contrast
+    /// with it. `nil` keeps the toolbar's own colors.
+    public var chromeColor: UIColor? {
+        didSet {
+            backgroundView.backgroundColor = chromeColor ?? .foundation
+            overrideUserInterfaceStyle = chromeColor.map { $0.prefersDarkContent() ? .light : .dark } ?? .unspecified
+        }
     }
 
     private var horizontalConstraints: [NSLayoutConstraint] = []
@@ -100,51 +108,57 @@ public final class BrowserToolbar: UIView {
         addSubview(backgroundView)
 
         stackView.distribution = .fillEqually
+        stackView.insetsLayoutMarginsFromSafeArea = false
 
         stackView.addArrangedSubview(backButton)
         stackView.addArrangedSubview(forwardButton)
         stackView.addArrangedSubview(deleteButton)
         stackView.addArrangedSubview(contextMenuButton)
         stackView.translatesAutoresizingMaskIntoConstraints = false
-        addSubview(stackView)
+        buttonCapsule.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(buttonCapsule)
+        Glass.contentView(of: buttonCapsule).addSubview(stackView)
 
         NSLayoutConstraint.activate([
             backgroundView.topAnchor.constraint(equalTo: topAnchor),
             backgroundView.leadingAnchor.constraint(equalTo: leadingAnchor),
             backgroundView.trailingAnchor.constraint(equalTo: trailingAnchor),
-            backgroundView.bottomAnchor.constraint(equalTo: bottomAnchor)
+            backgroundView.bottomAnchor.constraint(equalTo: bottomAnchor),
+
+            stackView.topAnchor.constraint(equalTo: buttonCapsule.topAnchor),
+            stackView.leadingAnchor.constraint(equalTo: buttonCapsule.leadingAnchor),
+            stackView.trailingAnchor.constraint(equalTo: buttonCapsule.trailingAnchor),
+            stackView.bottomAnchor.constraint(equalTo: buttonCapsule.bottomAnchor)
         ])
 
+        let capsuleInset: CGFloat = buttonCapsule is UIVisualEffectView ? 16 : 0
         horizontalConstraints = [
-            stackView.topAnchor.constraint(equalTo: topAnchor),
-            stackView.leadingAnchor.constraint(equalTo: safeAreaLayoutGuide.leadingAnchor),
-            stackView.trailingAnchor.constraint(equalTo: safeAreaLayoutGuide.trailingAnchor),
-            stackView.bottomAnchor.constraint(equalTo: safeAreaLayoutGuide.bottomAnchor),
-            stackView.heightAnchor.constraint(equalToConstant: UIConstants.layout.browserToolbarHeight)
+            buttonCapsule.topAnchor.constraint(equalTo: topAnchor),
+            buttonCapsule.leadingAnchor.constraint(equalTo: safeAreaLayoutGuide.leadingAnchor, constant: capsuleInset),
+            buttonCapsule.trailingAnchor.constraint(equalTo: safeAreaLayoutGuide.trailingAnchor, constant: -capsuleInset),
+            buttonCapsule.bottomAnchor.constraint(equalTo: safeAreaLayoutGuide.bottomAnchor),
+            buttonCapsule.heightAnchor.constraint(equalToConstant: UIConstants.layout.browserToolbarHeight)
         ]
         NSLayoutConstraint.activate(horizontalConstraints)
-    }
-
-    private func updateRailAppearance() {
-        let color = railEdge == nil ? nil : railBackgroundColor
-        backgroundView.backgroundColor = color ?? .foundation
-        overrideUserInterfaceStyle = color.map { $0.prefersDarkContent() ? .light : .dark } ?? .unspecified
     }
 
     /// Pins the buttons to the bottom of the system's bar region on `edge`, which keeps them clear
     /// of the camera on iPhone Duo, or to the bottom of the whole toolbar before iOS 27.2.
     private func makeRailConstraints(edge: UIRectEdge) -> [NSLayoutConstraint] {
         var guide: UILayoutGuide = safeAreaLayoutGuide
+        var centerX = centerXAnchor
         if #available(iOS 27.2, *) {
             guide = layoutGuide(for: .bar(onEdge: edge))
+            centerX = guide.centerXAnchor
         }
-        let height = stackView.heightAnchor.constraint(equalToConstant: UIConstants.layout.browserToolbarHeight * 4)
+        let menuPadding = (UIConstants.layout.browserToolbarHeight - UIConstants.layout.contextMenuIconSize) / 2
+        let height = buttonCapsule.heightAnchor.constraint(equalToConstant: UIConstants.layout.browserToolbarHeight * 4 + menuPadding)
         height.priority = .defaultHigh
         return [
-            stackView.topAnchor.constraint(greaterThanOrEqualTo: guide.topAnchor),
-            stackView.leadingAnchor.constraint(equalTo: leadingAnchor),
-            stackView.trailingAnchor.constraint(equalTo: trailingAnchor),
-            stackView.bottomAnchor.constraint(equalTo: guide.bottomAnchor),
+            buttonCapsule.topAnchor.constraint(greaterThanOrEqualTo: guide.topAnchor),
+            buttonCapsule.centerXAnchor.constraint(equalTo: centerX),
+            buttonCapsule.widthAnchor.constraint(equalToConstant: UIConstants.layout.browserToolbarHeight + 4),
+            buttonCapsule.bottomAnchor.constraint(equalTo: guide.bottomAnchor),
             height
         ]
     }
