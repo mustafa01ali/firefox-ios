@@ -10,6 +10,10 @@ final class TelemetryManager {
     // Flag to disable/enable the telemetry feature
     let isTelemetryFeatureEnabled = false
 
+    /// Off in this build: no usage ping, crash reports or experiment fetches leave the device,
+    /// and their settings are hidden.
+    let isDataCollectionEnabled = false
+
     private init() {}
 
     var isGleanEnabled: Bool {
@@ -23,6 +27,7 @@ final class TelemetryManager {
     }
 
     var isNewTosEnabled: Bool {
+        guard isDataCollectionEnabled else { return false }
         if let dailyUsagePing = Settings.getToggleIfAvailable(.dailyUsagePing) {
             // If dailyUsagePing is explicitly set, use its value
             return dailyUsagePing

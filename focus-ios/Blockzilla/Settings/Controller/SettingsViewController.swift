@@ -44,10 +44,11 @@ final class SettingsViewController: UIViewController, UITableViewDataSource, UIT
                 sections.append(.usageData)
             }
 
+            if TelemetryManager.shared.isDataCollectionEnabled {
+                sections.append(contentsOf: [.rollouts, .dailyUsagePing, .crashReports])
+            }
+
             sections.append(contentsOf: [
-                .rollouts,
-                .dailyUsagePing,
-                .crashReports,
                 .search,
                 .siri,
                 integration,
