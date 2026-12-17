@@ -59,6 +59,7 @@ final class NimbusWrapper {
     func initialize() {
         initializeRustComponents()
 
+        guard TelemetryManager.shared.isDataCollectionEnabled else { return }
         nimbus.fetchExperiments()
     }
 }
