@@ -92,7 +92,7 @@ extension AppDelegate {
 
     func setupCrashReporting() {
         // Do not enable crash reporting if collection of anonymous usage data is disabled.
-        if !Settings.getToggle(.crashToggle) {
+        if !TelemetryManager.shared.isDataCollectionEnabled || !Settings.getToggle(.crashToggle) {
             return
         }
 
