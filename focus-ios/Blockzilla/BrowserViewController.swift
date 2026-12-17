@@ -841,11 +841,16 @@ final class BrowserViewController: UIViewController {
                 top = legacyWebViewContainer.topAnchor.constraint(equalTo: urlBarContainer.bottomAnchor)
             }
         }
+        // With glass, the page runs edge to edge: WebKit keeps its content clear of the side safe
+        // areas, such as the Duo's camera column, and fills them with the page's own background.
+        let sides: (leading: NSLayoutXAxisAnchor, trailing: NSLayoutXAxisAnchor) = Glass.isAvailable
+            ? (view.leadingAnchor, view.trailingAnchor)
+            : (view.safeAreaLayoutGuide.leadingAnchor, view.safeAreaLayoutGuide.trailingAnchor)
         webViewConstraints = [
             top,
             bottom,
-            legacyWebViewContainer.leadingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.leadingAnchor),
-            legacyWebViewContainer.trailingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.trailingAnchor)
+            legacyWebViewContainer.leadingAnchor.constraint(equalTo: sides.leading),
+            legacyWebViewContainer.trailingAnchor.constraint(equalTo: sides.trailing)
         ]
         NSLayoutConstraint.activate(webViewConstraints)
     }
