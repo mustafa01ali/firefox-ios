@@ -111,10 +111,14 @@ final class LegacyWebViewController: UIViewController, LegacyWebController {
                 scrollView.setContentOffset(CGPoint(x: scrollView.contentOffset.x, y: -self.obscuredInsets.top), animated: false)
             }
         }
-        for effect in [browserView.scrollView.topEdgeEffect, browserView.scrollView.bottomEdgeEffect] {
-            effect.isHidden = false
-            effect.style = .soft
-        }
+        // A bar along the top (iPad, the unfolded iPhone Duo, landscape) gets the hard edge Apple
+        // uses for top toolbars, so text never shows sharply behind its controls. A bar at the
+        // bottom keeps the soft fade.
+        let barIsAtTop = obscuredInsets.top > obscuredInsets.bottom
+        browserView.scrollView.topEdgeEffect.isHidden = false
+        browserView.scrollView.topEdgeEffect.style = barIsAtTop ? .hard : .soft
+        browserView.scrollView.bottomEdgeEffect.isHidden = false
+        browserView.scrollView.bottomEdgeEffect.style = .soft
     }
 
     var adsTelemetryHelper = AdsTelemetryHelper()

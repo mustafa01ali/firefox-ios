@@ -106,6 +106,11 @@ final class BrowserViewController: UIViewController {
     /// Fills any part of the screen beside the web content, such as a camera column, with the
     /// page's color while browsing.
     private let pageBackdropView = UIView()
+    /// Blurs the page while the address is edited over it, so the glass controls and suggestions
+    /// stay readable on any page.
+    private let editingBackdrop = UIVisualEffectView(effect: nil)
+    /// The toolbar row's opacity before a page's keyboard hid it.
+    private var toolbarAlphaBeforePageKeyboard: CGFloat?
 
     /// How far the URL bar moves while the page scrolls: down toward the home indicator at the
     /// bottom, or up under the status bar at the top.
@@ -246,6 +251,13 @@ final class BrowserViewController: UIViewController {
         legacyWebViewContainer.isHidden = true
         mainContainerView.addSubview(legacyWebViewContainer)
 
+        editingBackdrop.isUserInteractionEnabled = false
+        editingBackdrop.isHidden = true
+        mainContainerView.addSubview(editingBackdrop)
+        editingBackdrop.snp.makeConstraints { make in
+            make.edges.equalToSuperview()
+        }
+
         urlBarContainer.alpha = 0
         mainContainerView.addSubview(urlBarContainer)
 
@@ -257,7 +269,7 @@ final class BrowserViewController: UIViewController {
         overlayView.isHidden = true
         overlayView.alpha = 0
         overlayView.delegate = self
-        overlayView.backgroundColor = isIPadRegularDimensions ? .clear : .scrim.withAlphaComponent(0.48)
+        overlayView.backgroundColor = isIPadRegularDimensions || Glass.isAvailable ? .clear : .scrim.withAlphaComponent(0.48)
         overlayView.setSearchSuggestionsPromptViewDelegate(delegate: self)
         mainContainerView.addSubview(overlayView)
 
@@ -681,6 +693,7 @@ final class BrowserViewController: UIViewController {
         homeViewController.delegate = self
         homeViewController.onboardingEventsHandler = onboardingEventsHandler
         install(homeViewController, on: homeViewContainer)
+        homeViewController.view.overrideUserInterfaceStyle = Self.homeInterfaceStyle
     }
 
     private func createURLBar() {
@@ -691,6 +704,7 @@ final class BrowserViewController: UIViewController {
         mainContainerView.insertSubview(urlBar, aboveSubview: urlBarContainer)
 
         addURLBarConstraints()
+        applyChromeInterfaceStyle()
     }
 
     private func bindUrlBarViewModel() {
@@ -757,6 +771,9 @@ final class BrowserViewController: UIViewController {
         }
         addBrowserToolbarConstraints()
         updateURLBarSideConstraints()
+        if urlBar.inBrowsingMode {
+            urlBarContainer.backgroundColor = urlBarBackdropColor
+        }
         if overlayView.superview != nil {
             addHomeViewConstraints()
             addOverlayConstraints()
@@ -920,8 +937,7 @@ final class BrowserViewController: UIViewController {
         let apply = {
             self.browserToolbar.chromeColor = color
             self.pageBackdropView.backgroundColor = color
-            self.urlBarContainer.overrideUserInterfaceStyle = self.browserToolbar.overrideUserInterfaceStyle
-            self.urlBar?.overrideUserInterfaceStyle = self.browserToolbar.overrideUserInterfaceStyle
+            self.applyChromeInterfaceStyle()
             if self.urlBar?.inBrowsingMode == true {
                 self.urlBarContainer.backgroundColor = self.urlBarBackdropColor
             }
@@ -934,9 +950,29 @@ final class BrowserViewController: UIViewController {
         }
     }
 
+    /// The look of the home screen's controls. A build whose home background stays dark in
+    /// every theme sets `.dark`, so its controls and text stay readable on it.
+    static let homeInterfaceStyle: UIUserInterfaceStyle = .unspecified
+
+    /// Controls take the page's light or dark look while browsing, and the home look otherwise.
+    private func applyChromeInterfaceStyle() {
+        if browserToolbar.chromeColor == nil {
+            browserToolbar.overrideUserInterfaceStyle = Self.homeInterfaceStyle
+        }
+        let style = browserToolbar.overrideUserInterfaceStyle
+        urlBarContainer.overrideUserInterfaceStyle = style
+        urlBar?.overrideUserInterfaceStyle = style
+        overlayView.overrideUserInterfaceStyle = style
+        homeViewController?.view.overrideUserInterfaceStyle = Self.homeInterfaceStyle
+    }
+
     /// The fill behind the URL bar while browsing. Liquid Glass floats over the page instead.
     private var urlBarBackdropColor: UIColor {
-        Glass.isAvailable ? .clear : browserToolbar.chromeColor ?? .foundation
+        guard Glass.isAvailable else { return browserToolbar.chromeColor ?? .foundation }
+        // Along the top (iPad, the unfolded iPhone Duo, landscape) the bar is filled with the
+        // page's colour, so text never runs sharply under its controls. At the bottom the
+        // glass floats over the page.
+        return urlBarAtBottom ? .clear : browserToolbar.chromeColor ?? .clear
     }
 
     override var preferredStatusBarStyle: UIStatusBarStyle {
@@ -1137,8 +1173,8 @@ final class BrowserViewController: UIViewController {
 
         urlBar.shouldPresent = false
         let siriFavoriteViewController = SiriFavoriteViewController()
-        let siriFavoriteNavController = UINavigationController(rootViewController: siriFavoriteViewController)
-        siriFavoriteNavController.modalPresentationStyle = .formSheet
+        let siriFavoriteNavController = SheetNavigationController(rootViewController: siriFavoriteViewController)
+        siriFavoriteNavController.modalPresentationStyle = SheetNavigationController.presentationStyle(in: view.window)
 
         modalDelegate.presentModal(viewController: siriFavoriteNavController, animated: true)
     }
@@ -1577,6 +1613,7 @@ extension BrowserViewController: URLBarDelegate {
         guard urlBar.url?.absoluteString != trimmedText else { return }
         shortcutsPresenter.shortcutsState = .editingURL(text: trimmedText)
         let isOnHomeView = !urlBar.inBrowsingMode
+        setHomeContentDimmed(isOnHomeView && !trimmedText.isEmpty)
 
         if Settings.getToggle(.enableSearchSuggestions), !trimmedText.isEmpty {
             searchSuggestionsDebouncer.renewInterval()
@@ -1660,6 +1697,8 @@ extension BrowserViewController: URLBarDelegate {
     func urlBarDidDismiss(_ urlBar: URLBar) {
         guard !shortcutContextMenuIsOpenOnIpad() else { return }
         overlayView.dismiss()
+        setEditingBackdrop(visible: false)
+        setHomeContentDimmed(false)
         updateURLBarSideConstraints()
         UIView.animate(withDuration: UIConstants.layout.urlBarTransitionAnimationDuration, delay: 0, options: .allowUserInteraction) {
             if urlBar.inBrowsingMode {
@@ -1679,7 +1718,28 @@ extension BrowserViewController: URLBarDelegate {
     func urlBarDidFocus(_ urlBar: URLBar) {
         let isOnHomeView = !urlBar.inBrowsingMode
         overlayView.present(isOnHomeView: isOnHomeView)
+        setEditingBackdrop(visible: Glass.isAvailable && !isOnHomeView)
         toggleURLBarBackground(isBright: false)
+    }
+
+    /// The home screen's logo and tracker count step back while suggestions show over them.
+    private func setHomeContentDimmed(_ dimmed: Bool) {
+        guard Glass.isAvailable else { return }
+        let alpha: CGFloat = dimmed ? 0 : 1
+        guard homeViewController.view.alpha != alpha else { return }
+        UIView.animate(withDuration: UIConstants.layout.overlayAnimationDuration) {
+            self.homeViewController.view.alpha = alpha
+        }
+    }
+
+    private func setEditingBackdrop(visible: Bool) {
+        guard visible != !editingBackdrop.isHidden else { return }
+        if visible { editingBackdrop.isHidden = false }
+        UIView.animate(withDuration: UIConstants.layout.overlayAnimationDuration, animations: {
+            self.editingBackdrop.effect = visible ? UIBlurEffect(style: .systemThinMaterial) : nil
+        }, completion: { _ in
+            if !visible { self.editingBackdrop.isHidden = true }
+        })
     }
 
     func urlBarDidActivate(_ urlBar: URLBar) {
@@ -2243,10 +2303,22 @@ extension BrowserViewController: KeyboardHelperDelegate {
     func keyboardHelper(_ keyboardHelper: KeyboardHelper, keyboardWillShowWithState state: KeyboardState) {
         keyboardState = state
         self.updateViewConstraints()
+        // A keyboard for the page or find in page would push the bottom address bar up over the
+        // page; it steps aside until the keyboard goes, as in Safari.
+        let hidesBottomBar = urlBarAtBottom && !urlBar.isUrlTextFieldFirstResponder
+            && state.intersectionHeightForView(view: view) > 0
+        urlBar.isUserInteractionEnabled = !hidesBottomBar
+        let hidesToolbarRow = hidesBottomBar && sideRailEdge == nil
+        if hidesToolbarRow && toolbarAlphaBeforePageKeyboard == nil {
+            toolbarAlphaBeforePageKeyboard = browserToolbar.alpha
+        }
+        browserToolbar.isUserInteractionEnabled = !hidesToolbarRow
         UIView.animate(withDuration: state.animationDuration) {
             if !self.urlBarAtBottom {
                 self.homeViewBottomConstraint.update(offset: -state.intersectionHeightForView(view: self.view))
             }
+            self.urlBar.alpha = hidesBottomBar ? 0 : 1
+            if hidesToolbarRow { self.browserToolbar.alpha = 0 }
             self.view.layoutIfNeeded()
         }
     }
@@ -2254,8 +2326,14 @@ extension BrowserViewController: KeyboardHelperDelegate {
     func keyboardHelper(_ keyboardHelper: KeyboardHelper, keyboardWillHideWithState state: KeyboardState) {
         keyboardState = state
         self.updateViewConstraints()
+        urlBar.isUserInteractionEnabled = true
+        browserToolbar.isUserInteractionEnabled = true
+        let restoredToolbarAlpha = toolbarAlphaBeforePageKeyboard
+        toolbarAlphaBeforePageKeyboard = nil
         UIView.animate(withDuration: state.animationDuration) {
             self.homeViewBottomConstraint.update(offset: 0)
+            self.urlBar.alpha = 1
+            if let restoredToolbarAlpha { self.browserToolbar.alpha = restoredToolbarAlpha }
             self.view.layoutIfNeeded()
         }
     }
@@ -2391,8 +2469,8 @@ extension BrowserViewController: MenuActionable {
             dismissScreenCompletion: activateUrlBarOnHomeView,
             shouldScrollToSiri: shouldScrollToSiri
         )
-        let settingsNavController = UINavigationController(rootViewController: settingsViewController)
-        settingsNavController.modalPresentationStyle = .formSheet
+        let settingsNavController = SheetNavigationController(rootViewController: settingsViewController)
+        settingsNavController.modalPresentationStyle = SheetNavigationController.presentationStyle(in: view.window)
 
         modalDelegate.presentModal(viewController: settingsNavController, animated: true)
 

@@ -113,19 +113,13 @@ final class HomeViewController: UIViewController {
     /// describe the screen the app is on, as on the iPhone Duo.
     @objc
     private func rotated() {
-        let bounds = view.window?.bounds ?? view.bounds
-        if bounds.width > bounds.height || traitCollection.verticalSizeClass == .compact {
-            if traitCollection.horizontalSizeClass == .regular && traitCollection.verticalSizeClass == .regular {
-                // On iPad in landscape we only show the tips.
-                hideTextLogo()
-                showTips()
-            } else {
-                // On iPhone in landscape we show neither.
-                hideTextLogo()
-                hideTips()
-            }
+        if traitCollection.verticalSizeClass == .compact {
+            // A short window, as an iPhone in landscape, keeps the logo but has no room for tips.
+            showTextLogo()
+            hideTips()
         } else {
-            // In portrait on any form factor we show both.
+            // Any window with the height for them, including a wide iPad or the unfolded
+            // iPhone Duo, shows both.
             showTextLogo()
             showTips()
         }

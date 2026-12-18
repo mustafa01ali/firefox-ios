@@ -11,6 +11,7 @@ import Onboarding
 import Combine
 import Licenses
 import DesignSystem
+import UIHelpers
 
 final class SettingsViewController: UIViewController, UITableViewDataSource, UITableViewDelegate {
     enum Section: String {
@@ -207,10 +208,15 @@ final class SettingsViewController: UIViewController, UITableViewDataSource, UIT
         title = UIConstants.strings.settingsTitle
 
         let navigationBar = navigationController!.navigationBar
-        navigationBar.isTranslucent = false
-        navigationBar.setBackgroundImage(UIImage(), for: .default)
-        navigationBar.shadowImage = UIImage()
-        navigationBar.layoutIfNeeded()
+        if !Glass.isAvailable {
+            // Before Liquid Glass: a flat, opaque bar. With Liquid Glass the system bar floats over
+            // the list with a scroll edge effect; an opaque bar there lets the list slide over the
+            // bar once it scrolls on screens without a top safe area (iPhone Duo outer screen).
+            navigationBar.isTranslucent = false
+            navigationBar.setBackgroundImage(UIImage(), for: .default)
+            navigationBar.shadowImage = UIImage()
+            navigationBar.layoutIfNeeded()
+        }
         navigationBar.titleTextAttributes = [.foregroundColor: UIColor.primaryText]
         navigationItem.rightBarButtonItem = doneButton
 
@@ -379,12 +385,13 @@ final class SettingsViewController: UIViewController, UITableViewDataSource, UIT
         case .integration:
             cell = setupToggleCell(indexPath: indexPath, navigationController: navigationController)
         case .mozilla:
-            if indexPath.row == 0 {
+            let row = mozillaRow(for: indexPath.row)
+            if row == 0 {
                 let settingCell = SettingsTableViewCell(style: .subtitle, reuseIdentifier: "aboutCell")
                 settingCell.setConfiguration(text: String(format: UIConstants.strings.aboutTitle, AppInfo.productName))
                 settingCell.accessibilityIdentifier = "settingsViewController.about"
                 cell = settingCell
-            } else if indexPath.row == 1 {
+            } else if row == 1 {
                 let settingCell = SettingsTableViewCell(style: .subtitle, reuseIdentifier: "ratingCell")
                 settingCell.setConfiguration(text: String(format: UIConstants.strings.ratingSetting, AppInfo.productName))
                 settingCell.accessibilityIdentifier = "settingsViewController.rateFocus"
@@ -424,7 +431,7 @@ final class SettingsViewController: UIViewController, UITableViewDataSource, UIT
         case .search: return 3
         case .siri: return 3
         case .integration: return 1
-        case .mozilla: return 3
+        case .mozilla: return showsRatingRow ? 3 : 2
         case .secret: return 1
         case .crashReports: return 1
         case .dailyUsagePing: return 1
@@ -524,9 +531,10 @@ final class SettingsViewController: UIViewController, UITableViewDataSource, UIT
                 navigationController?.pushViewController(siriFavoriteVC, animated: true)
             }
         case .mozilla:
-            if indexPath.row == 0 {
+            let row = mozillaRow(for: indexPath.row)
+            if row == 0 {
                 aboutClicked()
-            } else if indexPath.row == 1 {
+            } else if row == 1 {
                 let appId = AppInfo.config.appId
                 if let reviewURL = URL(string: "https://itunes.apple.com/app/id\(appId)?action=write-review",
                                        invalidCharacters: false),
@@ -697,5 +705,17 @@ extension SettingsViewController: INUIEditVoiceShortcutViewControllerDelegate {
 
     func editVoiceShortcutViewControllerDidCancel(_ controller: INUIEditVoiceShortcutViewController) {
         controller.dismiss(animated: true, completion: nil)
+    }
+}
+
+private extension SettingsViewController {
+    /// Only Mozilla's own builds have an App Store page to rate; a fork leaves the row out.
+    var showsRatingRow: Bool {
+        Bundle.main.bundleIdentifier?.hasPrefix("org.mozilla.") == true
+    }
+
+    /// The About section's row as Mozilla's builds number it: about, rate, licenses.
+    func mozillaRow(for row: Int) -> Int {
+        !showsRatingRow && row >= 1 ? row + 1 : row
     }
 }

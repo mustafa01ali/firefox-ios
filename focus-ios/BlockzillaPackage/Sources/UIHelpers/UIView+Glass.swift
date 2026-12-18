@@ -41,10 +41,40 @@ public enum Glass {
         return image
     }
 
+    /// `tint` as the fill of a prominent glass control, whose label is white: a light tint is
+    /// made deeper and more saturated, so the label keeps at least 4.5:1 contrast.
+    public static func prominentFill(for tint: UIColor) -> UIColor {
+        UIColor { traits in
+            let color = tint.resolvedColor(with: traits)
+            var hue: CGFloat = 0, saturation: CGFloat = 0, brightness: CGFloat = 0, alpha: CGFloat = 0
+            guard color.getHue(&hue, saturation: &saturation, brightness: &brightness, alpha: &alpha) else { return color }
+            var fill = color
+            var steps = 0
+            while contrastWithWhite(fill) < 4.5 && steps < 12 {
+                saturation = min(1, saturation + 0.05)
+                brightness *= 0.93
+                fill = UIColor(hue: hue, saturation: saturation, brightness: brightness, alpha: alpha)
+                steps += 1
+            }
+            return fill
+        }
+    }
+
+    private static func contrastWithWhite(_ color: UIColor) -> CGFloat {
+        var red: CGFloat = 0, green: CGFloat = 0, blue: CGFloat = 0, alpha: CGFloat = 0
+        guard color.getRed(&red, green: &green, blue: &blue, alpha: &alpha) else { return 21 }
+        func linear(_ c: CGFloat) -> CGFloat { c <= 0.03928 ? c / 12.92 : pow((c + 0.055) / 1.055, 2.4) }
+        let luminance = 0.2126 * linear(red) + 0.7152 * linear(green) + 0.0722 * linear(blue)
+        return 1.05 / (luminance + 0.05)
+    }
+
     /// A non-interactive glass fill for the background of a control, or `nil` before iOS 26.
-    public static func makeBackground() -> UIView? {
+    /// A `tint` makes the glass more opaque, for text over busy content.
+    public static func makeBackground(tint: UIColor? = nil) -> UIView? {
         guard #available(iOS 26.0, *) else { return nil }
-        let view = UIVisualEffectView(effect: UIGlassEffect(style: .regular))
+        let effect = UIGlassEffect(style: .regular)
+        effect.tintColor = tint
+        let view = UIVisualEffectView(effect: effect)
         view.cornerConfiguration = .capsule()
         view.isUserInteractionEnabled = false
         return view
@@ -59,7 +89,9 @@ public extension UIButton {
         var configuration: UIButton.Configuration = prominent ? .prominentGlass() : .glass()
         configuration.image = image(for: .normal)
         if prominent {
-            tintColor = tint
+            // Prominent glass always draws its label white, so a light tint is deepened enough
+            // for the white label to read.
+            tintColor = Glass.prominentFill(for: tint ?? .tintColor)
             configuration.baseForegroundColor = .white
         } else {
             configuration.baseForegroundColor = tintColor
