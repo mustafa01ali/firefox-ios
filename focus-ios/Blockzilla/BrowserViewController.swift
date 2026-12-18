@@ -841,16 +841,13 @@ final class BrowserViewController: UIViewController {
                 top = legacyWebViewContainer.topAnchor.constraint(equalTo: urlBarContainer.bottomAnchor)
             }
         }
-        // With glass, the page runs edge to edge: WebKit keeps its content clear of the side safe
-        // areas, such as the Duo's camera column, and fills them with the page's own background.
-        let sides: (leading: NSLayoutXAxisAnchor, trailing: NSLayoutXAxisAnchor) = Glass.isAvailable
-            ? (view.leadingAnchor, view.trailingAnchor)
-            : (view.safeAreaLayoutGuide.leadingAnchor, view.safeAreaLayoutGuide.trailingAnchor)
+        // The sides stay inside the safe area: a full-width web view keeps a stale layout width
+        // after the Duo folds or unfolds. `pageBackdropView` fills the side areas with the page's color.
         webViewConstraints = [
             top,
             bottom,
-            legacyWebViewContainer.leadingAnchor.constraint(equalTo: sides.leading),
-            legacyWebViewContainer.trailingAnchor.constraint(equalTo: sides.trailing)
+            legacyWebViewContainer.leadingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.leadingAnchor),
+            legacyWebViewContainer.trailingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.trailingAnchor)
         ]
         NSLayoutConstraint.activate(webViewConstraints)
     }
@@ -1993,12 +1990,14 @@ extension BrowserViewController: LegacyWebControllerDelegate {
         urlBarViewModel.isLoading = true
         toggleURLBarBackground(isBright: false)
         updateURLBar()
+        updateChromeAppearance(animated: true)
     }
 
     func webControllerDidFinishNavigation(_ controller: LegacyWebController) {
         urlBarViewModel.isLoading = false
         urlBarViewModel.loadingProgres = 1
         toggleURLBarBackground(isBright: !urlBar.isEditing)
+        updateChromeAppearance(animated: true)
         GleanMetrics.Browser.totalUriCount.add()
         // FXIOS-8641 - #19164 ⁃ Handle webViewController evaluateDocumentContentType
         webViewController.evaluateDocumentContentType { documentType in
