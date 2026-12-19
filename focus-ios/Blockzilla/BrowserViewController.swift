@@ -858,13 +858,16 @@ final class BrowserViewController: UIViewController {
                 top = legacyWebViewContainer.topAnchor.constraint(equalTo: urlBarContainer.bottomAnchor)
             }
         }
-        // The sides stay inside the safe area: a full-width web view keeps a stale layout width
-        // after the Duo folds or unfolds. `pageBackdropView` fills the side areas with the page's color.
+        // With glass the page runs edge to edge, like Safari: WebKit keeps its content clear of the
+        // side safe areas, such as the Duo's camera column, and draws the page's own edges there.
+        let sides: (leading: NSLayoutXAxisAnchor, trailing: NSLayoutXAxisAnchor) = Glass.isAvailable
+            ? (view.leadingAnchor, view.trailingAnchor)
+            : (view.safeAreaLayoutGuide.leadingAnchor, view.safeAreaLayoutGuide.trailingAnchor)
         webViewConstraints = [
             top,
             bottom,
-            legacyWebViewContainer.leadingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.leadingAnchor),
-            legacyWebViewContainer.trailingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.trailingAnchor)
+            legacyWebViewContainer.leadingAnchor.constraint(equalTo: sides.leading),
+            legacyWebViewContainer.trailingAnchor.constraint(equalTo: sides.trailing)
         ]
         NSLayoutConstraint.activate(webViewConstraints)
     }
@@ -880,9 +883,12 @@ final class BrowserViewController: UIViewController {
         if urlBarAtBottom {
             insets.bottom += barHeight
         } else {
-            insets.top += barHeight
+            // The page starts below any camera in a side column, so it can run under the rest
+            // of the column.
+            insets.top = max(insets.top + barHeight, webViewController.sideOcclusionBottom)
         }
         webViewController.obscuredInsets = insets
+        webViewController.refreshSideColumns()
         if #available(iOS 26.0, *), let interaction = scrollEdgeInteraction as? UIScrollEdgeElementContainerInteraction {
             let host: UIView = urlBarAtBottom ? browserToolbar : urlBarContainer
             if interaction.view !== host {
@@ -983,6 +989,7 @@ final class BrowserViewController: UIViewController {
     private func updateSideRail() {
         let canUseSideRail = !showsToolsetInURLBar && !isIPadRegularDimensions
         sideRailEdge = canUseSideRail ? BrowserLayout.sideRailEdge(for: view.safeAreaInsets) : nil
+        webViewController.extendsUnderSideColumns = Glass.isAvailable && sideRailEdge == nil
     }
 
     override func viewSafeAreaInsetsDidChange() {
@@ -1261,6 +1268,19 @@ final class BrowserViewController: UIViewController {
         guard isViewLoaded else { return }
 
         orientationWillChange = true
+        // A page at the top stays at the top through a rotation, once its new insets settle.
+        let scrollView = webViewController.scrollView
+        let wasAtTop = scrollView.contentOffset.y <= -scrollView.adjustedContentInset.top + 1
+        coordinator.animate(alongsideTransition: nil) { [weak self] _ in
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) {
+                guard let self else { return }
+                self.updateWebViewObscuredInsets()
+                guard wasAtTop, scrollView === self.webViewController.scrollView, !scrollView.isDragging else { return }
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) {
+                    scrollView.setContentOffset(CGPoint(x: scrollView.contentOffset.x, y: -scrollView.adjustedContentInset.top), animated: false)
+                }
+            }
+        }
         // UIKit calls willTransition(to:with:) before this when the size classes change too,
         // so the layout follows the size classes the view is about to have.
         applyLayout(BrowserLayout(traitCollection: pendingTraitCollection ?? traitCollection), size: size, coordinator: coordinator)

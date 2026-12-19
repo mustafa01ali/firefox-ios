@@ -92,6 +92,16 @@ final class LegacyWebViewController: UIViewController, LegacyWebController {
     var printFormatter: UIPrintFormatter { return browserView.viewPrintFormatter() }
     var scrollView: UIScrollView { return browserView.scrollView }
 
+    /// Whether the page lays out under side safe areas that hold no camera, as in Safari.
+    var extendsUnderSideColumns = false {
+        didSet { (browserView as? PageWebView)?.extendsUnderSideColumns = extendsUnderSideColumns }
+    }
+
+    var sideOcclusionBottom: CGFloat { (browserView as? PageWebView)?.sideOcclusionBottom ?? 0 }
+
+    /// Lays the page out again if the side areas it may run under have changed.
+    func refreshSideColumns() { (browserView as? PageWebView)?.refreshSideColumnsIfNeeded() }
+
     /// The parts of the web view that the browser's controls cover, which pages lay out around.
     var obscuredInsets: UIEdgeInsets = .zero {
         didSet { applyObscuredInsets() }
@@ -103,6 +113,7 @@ final class LegacyWebViewController: UIViewController, LegacyWebController {
         let scrollView = browserView.scrollView
         let wasAtTop = scrollView.contentOffset.y <= -oldTop + 1
         browserView.obscuredContentInsets = obscuredInsets
+        (browserView as? PageWebView)?.refreshSideColumnsIfNeeded()
         // WebKit keeps the page where it was when the controls move, as when the iPhone Duo
         // folds, so bring a page that was at the top back into view below them.
         if wasAtTop && oldTop != obscuredInsets.top {
@@ -200,7 +211,9 @@ final class LegacyWebViewController: UIViewController, LegacyWebController {
         if #available(iOS 15.0, *) {
             configuration.upgradeKnownHostsToHTTPS = true
         }
-        browserView = WKWebView(frame: .zero, configuration: configuration)
+        let pageView = PageWebView(frame: .zero, configuration: configuration)
+        pageView.extendsUnderSideColumns = extendsUnderSideColumns
+        browserView = pageView
 
         browserView.allowsBackForwardNavigationGestures = true
         browserView.allowsLinkPreview = true
@@ -712,6 +725,57 @@ extension LegacyWebViewController {
                 UIAction(self.menuAction.copyItem(url: url)),
                 UIAction(self.menuAction.sharePageItem(for: .init(url: url, webViewController: self), sender: self.view, presenter: self))
             ])
+        }
+    }
+}
+
+/// A web view that, like Safari, lays the page out under side safe areas such as the camera
+/// column of the unfolded iPhone Duo, once the page starts below any camera in them.
+final class PageWebView: WKWebView {
+    var extendsUnderSideColumns = false {
+        didSet {
+            guard extendsUnderSideColumns != oldValue else { return }
+            refreshSideColumnsIfNeeded()
+        }
+    }
+
+    private var reportedInsets: UIEdgeInsets?
+
+    /// Cameras settle into place after a rotation or fold, so WebKit is told again once they have.
+    func refreshSideColumnsIfNeeded() {
+        let insets = safeAreaInsets
+        guard insets != reportedInsets else { return }
+        reportedInsets = insets
+        safeAreaInsetsDidChange()
+    }
+
+    /// The bottom of the cameras at the top of the side safe areas, which the page has to start
+    /// below to run under those areas. A camera partway down a side, like the Dynamic Island of
+    /// an iPhone in landscape, keeps the page clear of that side instead.
+    var sideOcclusionBottom: CGFloat {
+        guard extendsUnderSideColumns else { return 0 }
+        return sideOcclusions(in: super.safeAreaInsets).filter { $0.minY <= 1 }.map(\.maxY).max() ?? 0
+    }
+
+    override var safeAreaInsets: UIEdgeInsets {
+        var insets = super.safeAreaInsets
+        guard extendsUnderSideColumns, insets.left > 0 || insets.right > 0 else { return insets }
+        guard #available(iOS 26.0, *) else { return insets }
+        let top = obscuredContentInsets.top
+        let occlusions = sideOcclusions(in: insets)
+        if !occlusions.contains(where: { $0.minX < insets.left && $0.maxY > top + 0.5 }) {
+            insets.left = 0
+        }
+        if !occlusions.contains(where: { $0.maxX > bounds.width - insets.right && $0.maxY > top + 0.5 }) {
+            insets.right = 0
+        }
+        return insets
+    }
+
+    private func sideOcclusions(in insets: UIEdgeInsets) -> [CGRect] {
+        guard #available(iOS 27.1, *), insets.left > 0 || insets.right > 0 else { return [] }
+        return reservedRegions(kind: .occlusion).map(\.frame).filter {
+            $0.minX < insets.left || $0.maxX > bounds.width - insets.right
         }
     }
 }
