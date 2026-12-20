@@ -22,6 +22,25 @@
       return originalSend.apply(this, arguments)
   };
 
+  var originalFetch = window.fetch;
+  if (originalFetch) {
+    window.fetch = function(input) {
+      try {
+        var url = typeof input === 'string' ? input : (input && input.url) || String(input);
+        messageHandler.postMessage({ url: new URL(url, document.baseURI).href })
+      } catch (e) {}
+      return originalFetch.apply(this, arguments);
+    };
+  }
+
+  if (navigator.sendBeacon) {
+    var originalBeacon = navigator.sendBeacon;
+    navigator.sendBeacon = function(url) {
+      try { messageHandler.postMessage({ url: new URL(url, document.baseURI).href }) } catch (e) {}
+      return originalBeacon.apply(this, arguments);
+    };
+  }
+
  // -------------------------------------------------
  // Detect when new sources get set on Image and send them to the host application
  // -------------------------------------------------
@@ -44,7 +63,7 @@
   var observer = new MutationObserver(function(mutations) {
     mutations.forEach(function(mutation) {
       mutation.addedNodes.forEach(function(node) {
-        if (node.tagName === 'SCRIPT') {
+        if ((node.tagName === 'SCRIPT' || node.tagName === 'IFRAME' || node.tagName === 'IMG') && node.src) {
           messageHandler.postMessage({ url: node.src })
         }
       });

@@ -4,6 +4,7 @@
 
 import AppShortcuts
 import Combine
+import FilterLists
 import Glean
 import Onboarding
 import Shared
@@ -129,6 +130,7 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate, ModalDelegate {
 
     func sceneDidBecomeActive(_ scene: UIScene) {
         appPhase = .didBecomeActive
+        if !AppInfo.isTesting() { FilterListManager.shared.updateIfNeeded() }
 
         if Settings.siriRequestsErase() {
             browserViewController.photonActionSheetDidDismiss()

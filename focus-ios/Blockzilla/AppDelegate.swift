@@ -3,6 +3,7 @@
  * file, You can obtain one at http://mozilla.org/MPL/2.0/. */
 
 import Common
+import FilterLists
 import UIKit
 import Glean
 import Sentry
@@ -60,8 +61,10 @@ final class AppDelegate: UIResponder, UIApplicationDelegate {
 
         KeyboardHelper.defaultHelper.startObserving()
 
+        FilterListManager.shared.onListsChanged = { ContentBlockerHelper.shared.reload() }
         if !AppInfo.isTesting() {
             ContentBlockerHelper.shared.updateContentRuleListIfNeeded()
+            FilterListManager.shared.updateIfNeeded()
         }
 
         return true

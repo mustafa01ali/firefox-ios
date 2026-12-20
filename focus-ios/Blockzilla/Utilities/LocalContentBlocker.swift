@@ -5,6 +5,7 @@
 import Foundation
 import WebKit
 import CryptoKit
+import FilterLists
 
 final class ContentBlockerHelper {
     static let shared = ContentBlockerHelper()
@@ -136,8 +137,11 @@ final class ContentBlockerHelper {
             }
         }
 
-        dispatchGroup.notify(queue: .global()) {
-            callback(returnList)
+        dispatchGroup.notify(queue: .main) {
+            Task { @MainActor in
+                let downloaded = await FilterListManager.shared.compiledLists()
+                callback(returnList + downloaded)
+            }
         }
     }
 
