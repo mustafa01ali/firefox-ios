@@ -8,6 +8,7 @@ import WebKit
 import PassKit
 import Combine
 import Glean
+import FilterLists
 
 protocol LegacyBrowserState {
     var url: URL? { get }
@@ -75,6 +76,7 @@ final class LegacyWebViewController: UIViewController, LegacyWebController {
     private var currentBackForwardItem: WKBackForwardListItem?
     private let trackingProtectionManager: TrackingProtectionManager
     private var cancellable: AnyCancellable?
+    private var reportedTrackerURLs = Set<String>()
     private var menuAction: WebMenuAction
 
     var pageTitle: String? {
@@ -459,6 +461,7 @@ extension LegacyWebViewController: WKNavigationDelegate {
     func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
         delegate?.webControllerDidStartNavigation(self)
         trackingProtectionManager.trackingProtectionStatus.trackingInformation = TPPageStats()
+        reportedTrackerURLs.removeAll()
         currentContentMode = navigation?.effectiveContentMode
         searchInContentTelemetry?.setSearchType(webView: webView)
     }
@@ -688,12 +691,13 @@ extension LegacyWebViewController: WKScriptMessageHandler {
         }
 
         components.scheme = "http"
-        guard let url = components.url else { return }
+        guard let url = components.url, reportedTrackerURLs.insert(urlString).inserted else { return }
 
         // FXIOS-8643 - #19166 ⁃ Integrate content blocking in Focus iOS
         let enabled = Utils.getEnabledLists().compactMap { BlocklistName(rawValue: $0) }
-        TPStatsBlocklistChecker.shared.isBlocked(url: url, enabledLists: enabled).uponQueue(.main) { [unowned self] listItem in
-            if let listItem = listItem {
+        let pageHost = browserView.url?.host
+        TPStatsBlocklistChecker.shared.isBlocked(url: url, enabledLists: enabled).uponQueue(.main) { [unowned self] disconnectItem in
+            if let listItem = disconnectItem ?? filterListCategory(for: url, pageHost: pageHost) {
                 let currentInfo = trackingProtectionManager.trackingProtectionStatus.trackingInformation
                 trackingProtectionManager.trackingProtectionStatus.trackingInformation = currentInfo.map { $0.create(byAddingListItem: listItem) }
             }
@@ -777,5 +781,14 @@ final class PageWebView: WKWebView {
         return reservedRegions(kind: .occlusion).map(\.frame).filter {
             $0.minX < insets.left || $0.maxX > bounds.width - insets.right
         }
+    }
+}
+
+extension LegacyWebViewController {
+    /// The category for a request the downloaded uBlock lists block, so the tracker count includes them.
+    func filterListCategory(for url: URL, pageHost: String?) -> BlocklistName? {
+        guard let host = url.host?.lowercased(), host != pageHost?.lowercased(),
+              let group = FilterListManager.shared.hostIndex.group(forHost: host) else { return nil }
+        return group == FilterListGroup.ads.id ? .advertising : .analytics
     }
 }

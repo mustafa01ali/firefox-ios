@@ -7,6 +7,8 @@ import SnapKit
 import UIKit
 import Glean
 import Combine
+import FilterLists
+import SwiftUI
 import UIHelpers
 import Onboarding
 
@@ -15,6 +17,7 @@ enum SectionType: Int, Hashable {
     case secure
     case enableTrackers
     case trackers
+    case filterLists
     case stats
 }
 
@@ -32,7 +35,7 @@ final class TrackingProtectionViewController: UIViewController {
             switch section {
             case .trackers:
                 return UIConstants.strings.trackersHeader.uppercased()
-            case .tip, .secure, .enableTrackers, .stats:
+            case .tip, .secure, .enableTrackers, .filterLists, .stats:
                 return nil
             }
         },
@@ -40,7 +43,7 @@ final class TrackingProtectionViewController: UIViewController {
             switch section {
             case .enableTrackers:
                 return trackingProtectionItem.settingsValue ? UIConstants.strings.trackingProtectionOn : UIConstants.strings.trackingProtectionOff
-            case .tip, .secure, .trackers, .stats:
+            case .tip, .secure, .trackers, .filterLists, .stats:
                 return nil
             }
         })
@@ -88,12 +91,19 @@ final class TrackingProtectionViewController: UIViewController {
                         var snapshot = self.dataSource.snapshot()
                         snapshot.insertSections([.trackers], afterSection: .enableTrackers)
                         snapshot.appendItems(self.trackersSectionItems, toSection: .trackers)
+                        if self.showsFilterLists {
+                            snapshot.insertSections([.filterLists], afterSection: .trackers)
+                            snapshot.appendItems(self.filterListsSectionItems, toSection: .filterLists)
+                        }
                         self.dataSource.apply(snapshot, animatingDifferences: true)
                         snapshot.reloadSections([.enableTrackers])
                         self.dataSource.apply(snapshot, animatingDifferences: false)
                     } else {
                         var snapshot = self.dataSource.snapshot()
                         snapshot.deleteSections([.trackers])
+                        if snapshot.sectionIdentifiers.contains(.filterLists) {
+                            snapshot.deleteSections([.filterLists])
+                        }
                         snapshot.reloadSections([.enableTrackers])
                         self.dataSource.apply(snapshot, animatingDifferences: true)
                     }
@@ -154,6 +164,39 @@ final class TrackingProtectionViewController: UIViewController {
             }
         )
     ]
+
+    private var showsFilterLists: Bool {
+        if case .settings = state { return true } else { return false }
+    }
+
+    lazy var filterListsSectionItems = [
+        SectionItem(
+            configureCell: { _, _ in
+                let cell = UITableViewCell(style: .subtitle, reuseIdentifier: "FilterListsCell")
+                let manager = FilterListManager.shared
+                cell.textLabel?.text = "Blocklists"
+                cell.textLabel?.textColor = .primaryText
+                cell.detailTextLabel?.text = Self.filterListsSummary(manager)
+                cell.detailTextLabel?.textColor = manager.isStale ? .systemOrange : .secondaryLabel
+                cell.detailTextLabel?.numberOfLines = 0
+                cell.accessoryType = .disclosureIndicator
+                cell.accessibilityIdentifier = "TrackingProtection.filterLists"
+                return cell
+            },
+            action: { [unowned self] in
+                let controller = UIHostingController(rootView: FilterListsView())
+                self.navigationController?.pushViewController(controller, animated: true)
+            }
+        )
+    ]
+
+    private static func filterListsSummary(_ manager: FilterListManager) -> String {
+        if !manager.isInstalled { return "uBlock Origin lists · not downloaded yet" }
+        if !manager.isEnabled { return "uBlock Origin lists · off" }
+        let rules = "\(manager.totalActiveRules.formatted()) rules"
+        if manager.isStale { return "\(rules) · not updated recently" }
+        return "uBlock Origin lists · \(rules)"
+    }
 
     lazy var statsSectionItems = [
         SectionItem(
@@ -222,6 +265,10 @@ final class TrackingProtectionViewController: UIViewController {
         if self.trackingProtectionItem.settingsValue {
             snapshot.appendSections([.trackers])
             snapshot.appendItems(trackersSectionItems, toSection: .trackers)
+            if showsFilterLists {
+                snapshot.appendSections([.filterLists])
+                snapshot.appendItems(filterListsSectionItems, toSection: .filterLists)
+            }
         }
 
         snapshot.appendSections([.stats])
@@ -234,8 +281,18 @@ final class TrackingProtectionViewController: UIViewController {
         fatalError("init(coder:) has not been implemented")
     }
 
+    override func viewWillAppear(_ animated: Bool) {
+        super.viewWillAppear(animated)
+        var snapshot = dataSource.snapshot()
+        if snapshot.sectionIdentifiers.contains(.filterLists) {
+            snapshot.reloadSections([.filterLists])
+            dataSource.apply(snapshot, animatingDifferences: false)
+        }
+    }
+
     override func viewDidLoad() {
         super.viewDidLoad()
+        tableView.delegate = self
 
         title = UIConstants.strings.trackingProtectionLabel
         navigationController?.navigationBar.titleTextAttributes = [.foregroundColor: UIColor.primaryText]
@@ -384,6 +441,17 @@ final class TrackingProtectionViewController: UIViewController {
         })
 
         return alertController
+    }
+}
+
+extension TrackingProtectionViewController: UITableViewDelegate {
+    func tableView(_ tableView: UITableView, didSelectRowAt indexPath: IndexPath) {
+        tableView.deselectRow(at: indexPath, animated: true)
+        dataSource.itemIdentifier(for: indexPath)?.action?()
+    }
+
+    func tableView(_ tableView: UITableView, shouldHighlightRowAt indexPath: IndexPath) -> Bool {
+        dataSource.itemIdentifier(for: indexPath)?.action != nil
     }
 }
 

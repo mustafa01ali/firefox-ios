@@ -24,10 +24,14 @@ let package = Package(
             targets: ["UIComponents"]),
         .library(
             name: "Licenses",
-            targets: ["Licenses"])
+            targets: ["Licenses"]),
+        .library(
+            name: "FilterLists",
+            targets: ["FilterLists"])
     ],
     dependencies: [
-        .package(url: "https://github.com/SnapKit/SnapKit.git", from: "5.0.1")
+        .package(url: "https://github.com/SnapKit/SnapKit.git", from: "5.0.1"),
+        .package(url: "https://github.com/AdguardTeam/SafariConverterLib.git", .exact("4.3.4"))
     ],
     targets: [
         .target(
@@ -63,8 +67,15 @@ let package = Package(
                 .copy("focus-ios.plist")
             ]
         ),
+        .target(
+            name: "FilterLists",
+            dependencies: [
+                "DesignSystem",
+                .product(name: "ContentBlockerConverter", package: "SafariConverterLib")
+            ]
+        ),
         .testTarget(
             name: "BlockzillaPackageTests",
-            dependencies: ["AppShortcuts", "UIHelpers"])
+            dependencies: ["AppShortcuts", "UIHelpers", "FilterLists"])
     ]
 )
