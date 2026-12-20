@@ -98,6 +98,7 @@
 		BDEEF249297AC0D500D43345 /* RequestHandlerTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = BDEEF248297AC0D500D43345 /* RequestHandlerTests.swift */; };
 		C21CC2842E5E161800F1E66E /* FocusRustComponents in Frameworks */ = {isa = PBXBuildFile; productRef = C21CC2832E5E161800F1E66E /* FocusRustComponents */; };
 		C809130E2A08F245000889B0 /* Licenses in Frameworks */ = {isa = PBXBuildFile; productRef = C809130D2A08F245000889B0 /* Licenses */; };
+		6A0F11E02F00A00100C0FFEE /* FilterLists in Frameworks */ = {isa = PBXBuildFile; productRef = 6A0F11E12F00A00100C0FFEE /* FilterLists */; };
 		C80F901C26C554B800F5112B /* PhotonActionSheetCell.swift in Sources */ = {isa = PBXBuildFile; fileRef = C80F901B26C554B800F5112B /* PhotonActionSheetCell.swift */; };
 		C817A35722CE73B4002529FF /* Deferred.swift in Sources */ = {isa = PBXBuildFile; fileRef = C817A35322CE73B4002529FF /* Deferred.swift */; };
 		C817A35822CE73B4002529FF /* ReadWriteLock.swift in Sources */ = {isa = PBXBuildFile; fileRef = C817A35522CE73B4002529FF /* ReadWriteLock.swift */; };
@@ -1336,6 +1337,7 @@
 				451B81BF2BA4DB9F00CF3C50 /* RustMozillaAppServices.framework in Frameworks */,
 				8C28008F2D49354400ED6D07 /* Shared in Frameworks */,
 				C809130E2A08F245000889B0 /* Licenses in Frameworks */,
+				6A0F11E02F00A00100C0FFEE /* FilterLists in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -2193,6 +2195,7 @@
 				C871585F27FB29AC006224BB /* Onboarding */,
 				C82F45F628193EE8000D7D84 /* AppShortcuts */,
 				C809130D2A08F245000889B0 /* Licenses */,
+				6A0F11E12F00A00100C0FFEE /* FilterLists */,
 				8A0E7F2D2BA0F0EE006BC6B6 /* Fuzi */,
 				ED5ACDAF2CE6AABF00A55506 /* Sentry-Dynamic */,
 				8C28008E2D49354400ED6D07 /* Shared */,
@@ -7380,6 +7383,10 @@
 		C809130D2A08F245000889B0 /* Licenses */ = {
 			isa = XCSwiftPackageProductDependency;
 			productName = Licenses;
+		};
+		6A0F11E12F00A00100C0FFEE /* FilterLists */ = {
+			isa = XCSwiftPackageProductDependency;
+			productName = FilterLists;
 		};
 		C82F45F628193EE8000D7D84 /* AppShortcuts */ = {
 			isa = XCSwiftPackageProductDependency;
